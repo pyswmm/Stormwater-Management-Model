@@ -251,7 +251,7 @@ int link_readXsectParams(char* tok[], int ntoks)
         if ( Link[j].type == CONDUIT && ntoks >= 7 )
         {
             i = atoi(tok[6]);
-            if ( i <= 0 ) return error_setInpError(ERR_NUMBER, tok[6]);
+            if ( i <= 0 || i > 127 ) return error_setInpError(ERR_NUMBER, tok[6]);
             else Conduit[Link[j].subIndex].barrels = (char)i;
         }
 
@@ -1012,7 +1012,17 @@ void  conduit_validate(int j, int k)
 
     // --- if custom xsection, then set its parameters
     if ( Link[j].xsect.type == CUSTOM )
+    {
+        int ci = Link[j].xsect.transect;
+        if ( ci < 0 || ci >= Nobjects[CURVE] ||
+             Curve[ci].curveType != SHAPE_CURVE ||
+             Curve[ci].refersTo < 0 )
+        {
+            report_writeErrorMsg(ERR_XSECT, Link[j].ID);
+            return;
+        }
         xsect_setCustomXsectParams(&Link[j].xsect);
+    }
 
     // --- if irreg. xsection, assign transect roughness to conduit
     if ( Link[j].xsect.type == IRREGULAR )
@@ -1383,7 +1393,8 @@ double conduit_getLossRate(int j, int routeModel, double q, double tstep)
 
         // --- limit total loss rate to current volume for DW routing
         //     or current link flow rate otherwise
-        if (routeModel == DW) q = Link[j].newVolume / tstep;
+        if (routeModel == DW)
+            q = Link[j].newVolume / tstep / Conduit[Link[j].subIndex].barrels;
         else q = ABS(q);        
         if (totalLossRate > q)
         {
@@ -1864,8 +1875,12 @@ double orifice_getInflow(int j)
         else head = h1 - hcrest;
 
         // --- find fraction of critical height for which weir flow occurs
-        f = head / Orifice[k].hCrit;
-        f = MIN(f, 1.0);
+        if ( Orifice[k].hCrit > 0.0 )
+        {
+            f = head / Orifice[k].hCrit;
+            f = MIN(f, 1.0);
+        }
+        else f = 0.0;
     }
 
     // --- otherwise orifice is a side orifice (oriented in vertical plane)
@@ -2247,10 +2262,6 @@ double weir_getInflow(int j)
     hcrest = Node[n1].invertElev + Link[j].offset1;
     hcrown = hcrest + Link[j].xsect.yFull;
 
-    // --- treat a roadway weir as a special case
-    if ( Weir[k].type == ROADWAY_WEIR )
-        return roadway_getInflow(j, dir, hcrest, h1, h2);
-
     // --- adjust crest ht. for partially open weir
     hcrest += (1.0 - Link[j].setting) * Link[j].xsect.yFull;
 
@@ -2266,6 +2277,10 @@ double weir_getInflow(int j)
         Link[j].flowClass = DRY;
         return 0.0;
     }
+
+    // --- treat a roadway weir as a special case
+    if ( Weir[k].type == ROADWAY_WEIR )
+        return roadway_getInflow(j, dir, hcrest, h1, h2);
 
     // --- determine flow class
     Link[j].flowClass = SUBCRITICAL;
@@ -2567,15 +2582,15 @@ int outlet_readParams(int j, int k, char* tok[], int ntoks)
     x[5] = NODE_DEPTH;                                //default is depth-based
     s = strtok(tok[4], "/");                          //parse token for
     s = strtok(NULL, "/");                            //  qualifier term
-    if ( strcomp(s, w_HEAD) ) x[5] = NODE_HEAD;       //check if its "HEAD"
+    if ( s != NULL && strcomp(s, w_HEAD) ) x[5] = NODE_HEAD; //check if its "HEAD"
 
     // --- get params. for functional outlet device
     if ( m == FUNCTIONAL )
     {
         if ( ntoks < 7 ) return error_setInpError(ERR_ITEMS, "");
-        if ( ! getDouble(tok[5], &x[1]) )
+        if ( ! getDouble(tok[5], &x[1]) || x[1] < 0.0 )
             return error_setInpError(ERR_NUMBER, tok[5]);
-        if ( ! getDouble(tok[6], &x[2]) )
+        if ( ! getDouble(tok[6], &x[2]) || x[2] < 0.0 )
             return error_setInpError(ERR_NUMBER, tok[6]);
         n = 7;
     }

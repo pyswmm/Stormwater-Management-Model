@@ -148,10 +148,13 @@ double forcemain_getFricFactor(double e, double hrad, double re)
     }
     else
     {
+        if ( hrad <= 0.0 ) return 0.0;
         f = e/3.7/(4.0*hrad);
         if ( re < 1.0e10 ) f += 5.74/pow(re, 0.9);
+        if ( !(f > 0.0) ) return 0.0;
+        if ( f > 0.5 ) f = 0.5;
         f = log10(f);
-        f = 0.25 / f / f;
+        f = 0.25 / (f * f);
     }
     return f;
 }
