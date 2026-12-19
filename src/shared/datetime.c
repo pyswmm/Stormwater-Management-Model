@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <limits.h>
 #include "datetime.h"
 
 // Macro to convert charcter x to upper case
@@ -142,13 +143,13 @@ DateTime datetime_encodeTime(int hour, int minute, int second)
 //  Purpose: encodes hour:minute:second to a DateTime value
 
 {
-    int s;
+    long long s;
     if ((hour >= 0)
     && (minute >= 0)
     && (second >= 0))
     {
-        s = (hour * 3600 + minute * 60 + second);
-        return (double)s/SecsPerDay;
+        s = (long long)hour * 3600LL + (long long)minute * 60LL + (long long)second;
+        return (double)s / SecsPerDay;
     }
     else return 0.0;
 }
@@ -166,14 +167,15 @@ void datetime_decodeDate(DateTime date, int* year, int* month, int* day)
 {
     int  D1, D4, D100, D400;
     int  y, m, d, i, k, t;
+    double td;
 
     D1 = 365;              //365
     D4 = D1 * 4 + 1;       //1461
     D100 = D4 * 25 - 1;    //36524
     D400 = D100 * 4 + 1;   //146097
 
-    t = (int)(floor (date)) + DateDelta;
-    if (t <= 0)
+    td = floor(date) + (double)DateDelta;
+    if ( !isfinite(td) || td <= 0.0 || td > (double)INT_MAX )
     {
         *year = 0;
         *month = 1;
@@ -181,6 +183,7 @@ void datetime_decodeDate(DateTime date, int* year, int* month, int* day)
     }
     else
     {
+        t = (int)td;
         t--;
         y = 1;
         while (t >= D400)
@@ -233,8 +236,9 @@ void datetime_decodeTime(DateTime time, int* h, int* m, int* s)
     int secs;
     int mins;
     double fracDay = (time - floor(time)) * SecsPerDay;
-    secs = (int)(floor(fracDay + 0.5));
-    if ( secs >= 86400 ) secs = 86399;
+    if ( !isfinite(fracDay) || fracDay < 0.0 ) secs = 0;
+    else if ( fracDay + 0.5 >= 86400.0 ) secs = 86399;
+    else secs = (int)(floor(fracDay + 0.5));
     divMod(secs, 60, &mins, s);
     divMod(mins, 60, h, m);
     if ( *h > 23 ) *h = 0;
@@ -290,7 +294,7 @@ int datetime_strToDate(char* s, DateTime* d)
 //
 {
     int  yr = 0, mon = 0, day = 0, n;
-    char month[4];
+    char month[4] = "";
     char sep1, sep2;
     *d = -DateDelta;
     if (strchr(s, '-') || strchr(s, '/'))
@@ -344,13 +348,18 @@ int datetime_strToTime(char* s, DateTime* t)
 //  Note:    accepts time as hr:min:sec or as decimal hours.
 
 {
-    int  n, hr, min = 0, sec = 0;
+    int  n, hr = 0, min = 0, sec = 0;
     char *endptr;
 
     // Attempt to read time as decimal hours
     *t = strtod(s, &endptr);
-    if ( *endptr == 0 )
+    if ( endptr != s && *endptr == 0 )
     {
+        if ( !isfinite(*t) || *t < 0.0 )
+        {
+            *t = 0.0;
+            return 0;
+        }
         *t /= 24.0;
         return 1;
     }
@@ -358,7 +367,7 @@ int datetime_strToTime(char* s, DateTime* t)
     // Read time in hr:min:sec format
     *t = 0.0;
     n = sscanf(s, "%d:%d:%d", &hr, &min, &sec);
-    if ( n == 0 ) return 0;
+    if ( n <= 0 ) return 0;
     *t = datetime_encodeTime(hr, min, sec);
     if ( (hr >= 0) && (min >= 0) && (sec >= 0) ) return 1;
     else return 0;
@@ -424,14 +433,18 @@ long datetime_timeDiff(DateTime date1, DateTime date2)
     double d1 = floor(date1);
     double d2 = floor(date2);
     int    h, m, s;
-    long   s1, s2, secs;
+    long   s1, s2;
+    double totalSecs;
     datetime_decodeTime(date1, &h, &m, &s);
     s1 = 3600*h + 60*m + s;
     datetime_decodeTime(date2, &h, &m, &s);
     s2 = 3600*h + 60*m + s;
-    secs = (int)(floor((d1 - d2)*SecsPerDay + 0.5));
-    secs += (s1 - s2);
-    return secs;
+    totalSecs = floor((d1 - d2)*SecsPerDay + 0.5) + (double)(s1 - s2);
+    if ( !isfinite(totalSecs) )
+        return (totalSecs > 0.0) ? LONG_MAX : (totalSecs < 0.0 ? LONG_MIN : 0L);
+    if ( totalSecs >= (double)LONG_MAX ) return LONG_MAX;
+    if ( totalSecs <= (double)LONG_MIN ) return LONG_MIN;
+    return (long)totalSecs;
 }
 
 //=============================================================================
@@ -459,9 +472,12 @@ int  datetime_dayOfYear(DateTime date)
 {
     int year, month, day;
     DateTime startOfYear;
+    double d;
     datetime_decodeDate(date, &year, &month, &day);
     startOfYear = datetime_encodeDate(year, 1, 1);
-    return (int)(floor(date - startOfYear)) + 1;
+    d = floor(date - startOfYear);
+    if ( !isfinite(d) || d < 0.0 || d > 365.0 ) return 1;
+    return (int)d + 1;
 }
 
 //=============================================================================
@@ -473,8 +489,9 @@ int datetime_dayOfWeek(DateTime date)
 //  Purpose: finds day of week (Sun = 1, ... Sat = 7) for a given date.
 
 {
-    int t = (int)(floor(date)) + DateDelta;
-    return (t % 7) + 1;
+    double td = floor(date) + (double)DateDelta;
+    if ( !isfinite(td) || td < 0.0 || td > (double)INT_MAX ) return 1;
+    return ((int)td % 7) + 1;
 }
 
 //=============================================================================
