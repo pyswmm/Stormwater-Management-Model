@@ -168,14 +168,18 @@ double routing_getRoutingStep(int routingModel, double fixedStep)
         nextTime = MIN(NewRunoffTime, ReportTime);
         date1 = getDateTime(NewRoutingTime);
         date2 = getDateTime(nextTime);
-        if ( date2 > date1 && date2 < Event[NextEvent].start )
+        if ( NextEvent < NumEvents && date2 > date1 && date2 < Event[NextEvent].start )
         {
             routingStep = (nextTime - NewRoutingTime) / 1000.0;
         }
-        else
+        else if ( NextEvent < NumEvents )
         {
             date1 = getDateTime(NewRoutingTime + 1000.0 * fixedStep);
             if ( date1 < Event[NextEvent].start ) return fixedStep;
+        }
+        else
+        {
+            return fixedStep;
         }
     }
 
@@ -299,7 +303,7 @@ void routing_execute(int routingModel, double routingStep)
 
     // --- update value of elapsed routing time (in milliseconds)
     OldRoutingTime = NewRoutingTime;
-    NewRoutingTime = NewRoutingTime + 1000.0 * routingStep;
+    NewRoutingTime = MIN(NewRoutingTime + 1000.0 * routingStep, TotalDuration);
 
     // --- see if control rule evaluation time should be advanced
     if (fabs(NewRoutingTime - (NewRuleTime + 1000.0*RuleStep)) < 1)
@@ -339,7 +343,10 @@ int isBetweenEvents(DateTime currentDate)
     // --- if no events defined then result is always false
     if ( NumEvents == 0 ) return FALSE;
 
-    // --- currrent event period has ended so result is true
+    // --- all event periods have ended
+    if ( NextEvent >= NumEvents ) return TRUE;
+
+    // --- current event period has ended so result is true
     if ( currentDate > Event[NextEvent].end )
     {
         NextEvent++;
@@ -939,7 +946,7 @@ void sortEvents()
     // Apply shell sort to event list
     for (gap = NumEvents/2; gap >= 1; gap /= 2)
     {
-        for (i = gap; i < NumEvents; i += gap)
+        for (i = gap; i < NumEvents; i++)
         {
             temp = Event[i];
             j = i - gap;

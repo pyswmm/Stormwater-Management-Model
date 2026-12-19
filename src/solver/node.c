@@ -220,10 +220,27 @@ void  node_validate(int j)
     if ( Node[j].initDepth > Node[j].fullDepth + Node[j].surDepth )
         report_writeErrorMsg(ERR_NODE_DEPTH, Node[j].ID);
 
-    // --- check for negative volume for storage node at full depth
+    // --- check for negative area or volume for storage node
     if (Node[j].type == STORAGE)
-        if (node_getVolume(j, Node[j].fullDepth) < 0.0)
+    {
+        int k = Node[j].subIndex;
+        int badVol = FALSE;
+        if (Storage[k].shape == TABULAR && Storage[k].aCurve >= 0)
+        {
+            TTableEntry* entry = Curve[Storage[k].aCurve].firstEntry;
+            while (entry)
+            {
+                if (entry->y < 0.0)
+                {
+                    badVol = TRUE;
+                    break;
+                }
+                entry = entry->next;
+            }
+        }
+        if (badVol || node_getVolume(j, Node[j].fullDepth) < 0.0)
             report_writeErrorMsg(ERR_STORAGE_VOLUME, Node[j].ID);
+    }
 
     if ( Node[j].type == DIVIDER ) divider_validate(j);
 
@@ -431,7 +448,7 @@ double node_getMaxOutflow(int j, double q, double tStep)
     double qMax;
     if ( Node[j].fullVolume > 0.0 )
     {
-        qMax = Node[j].inflow + Node[j].oldVolume / tStep;
+        qMax = Node[j].inflow - Node[j].outflow + Node[j].oldVolume / tStep;
         if ( q > qMax ) q = qMax;
     }
     return MAX(0.0, q);
@@ -466,6 +483,10 @@ double node_getSystemOutflow(int j, int *isFlooded)
             {
                 outflow = -Node[j].outflow;
                 Node[j].inflow = fabs(outflow);
+            }
+            else
+            {
+                outflow = Node[j].inflow - Node[j].outflow;
             }
         }
 
@@ -687,6 +708,8 @@ int storage_readParams(int j, int k, char* tok[], int ntoks)
         if ( ! getDouble(tok[i], &x[i-1]) )
             return error_setInpError(ERR_NUMBER, tok[i]);
     }
+    if ( x[1] < 0.0 ) return error_setInpError(ERR_NUMBER, tok[2]);
+    if ( x[2] < 0.0 ) return error_setInpError(ERR_NUMBER, tok[3]);
 
     // --- get surf. area relation type
     m = findmatch(tok[4], RelationWords);
@@ -726,6 +749,13 @@ int storage_readParams(int j, int k, char* tok[], int ntoks)
         case FUNCTIONAL:
             // area at 0 depth can't be negative
             if (y[2] < 0.0) return error_setInpError(ERR_NUMBER, tok[7]);
+            // exponent <= -1 makes volume formula singular (div-by-zero at -1)
+            if (y[0] != 0.0 && y[1] <= -1.0)
+                return error_setInpError(ERR_NUMBER, tok[6]);
+            // area cannot be identically zero
+            if ((y[0] == 0.0 && y[2] == 0.0) ||
+                (y[1] == 0.0 && y[0] + y[2] <= 0.0))
+                return error_setInpError(ERR_NUMBER, tok[5]);
             break;
 
         case CYLINDRICAL: 
@@ -865,13 +895,17 @@ double storage_getDepth(int j, double v)
         // area = a0 + a1; v = (a0 + a1) * d
         if (a2 == 0.0)
         {
-            d = v / (a0 + a1);
+            d = (a0 + a1 > 0.0) ? v / (a0 + a1) : 0.0;
         }
         // area = a1*d^a2; v = a1/(a2+1)*d^(a2+1)
         else if (a0 == 0.0)
         {
-            e = 1.0 / (a2 + 1.0);
-            d = pow(v / (a1 * e), e);
+            if (a1 > 0.0 && a2 > -1.0)
+            {
+                e = 1.0 / (a2 + 1.0);
+                d = pow(v / (a1 * e), e);
+            }
+            else d = 0.0;
         }
         // area = a0 + a1*d; v = a0*d + (a1/2)*d^2
         else if (a2 == 1.0 && a1 > 0.0)
@@ -881,7 +915,8 @@ double storage_getDepth(int j, double v)
         else
         // area = a0 + a1*d^a2
         {
-            d = v / (a0 + a1);
+            d = (a0 + a1 > 0.0) ? v / (a0 + a1)
+                                : 0.5 * Node[j].fullDepth * UCF(LENGTH);
             findroot_Newton(0.0, Node[j].fullDepth*UCF(LENGTH), &d,
                 0.001, storage_getVolDiff, &storageVol);
         }
@@ -978,8 +1013,12 @@ double storage_getVolume(int j, double d)
         // --- for FUNCTIONAL relation, integrate a0 + a1*d^a2
         case FUNCTIONAL:
             d *= UCF(LENGTH);
-            n = Storage[k].a2 + 1.0;
-            v = (Storage[k].a0 * d) + Storage[k].a1 / n * pow(d, n);
+            v = Storage[k].a0 * d;
+            if (Storage[k].a1 != 0.0)
+            {
+                n = Storage[k].a2 + 1.0;
+                if (n != 0.0) v += Storage[k].a1 / n * pow(d, n);
+            }
             return v / UCF(VOLUME);
 
         // --- for other shapes evaluate cubic eqn. a0*d + (a1/2)*d^2 + (a2/3)*d^3
@@ -1020,8 +1059,9 @@ double storage_getSurfArea(int j, double d)
 
         // --- for FUNCTIONAL relation, evaluate a0 + a1*d^a2
         case FUNCTIONAL:
-            area = Storage[k].a0 + Storage[k].a1 *
-                pow(d*UCF(LENGTH), Storage[k].a2);
+            area = Storage[k].a0;
+            if (Storage[k].a1 != 0.0)
+                area += Storage[k].a1 * pow(d*UCF(LENGTH), Storage[k].a2);
             break;
 
         // --- for other shapes, evaluate quadratic a0 + a1*d + a2*d^2
@@ -1060,12 +1100,12 @@ double storage_getOutflow(int j, int i)
 
     // --- return 0 if conduit empty or full flow if full
     if ( y <= 0.0 ) return 0.0;
-    if ( y >= Link[i].xsect.yFull ) return Link[i].qFull;
+    k = Link[i].subIndex;
+    if ( y >= Link[i].xsect.yFull ) return Link[i].qFull * Conduit[k].barrels;
 
     // --- if partially full, return normal flow
-    k = Link[i].subIndex;
     a = xsect_getAofY(&Link[i].xsect, y);
-    return Conduit[k].beta * xsect_getSofA(&Link[i].xsect, a);
+    return Conduit[k].beta * xsect_getSofA(&Link[i].xsect, a) * Conduit[k].barrels;
 }
 
 //=============================================================================
@@ -1103,6 +1143,8 @@ double storage_getLosses(int j, double tStep)
             // --- compute evap rate over this area (cfs)
             if (Node[j].newVolume > FUDGE)
                 evapRate = area * evapRate;
+            else
+                evapRate = 0.0;
 
             // --- find exfiltration rate (cfs) through bottom and side banks
             if ( exfil != NULL )
@@ -1261,7 +1303,7 @@ void  divider_validate(int j)
             // --- find flow when weir is full
             Divider[k].qMax = Divider[k].cWeir * pow(Divider[k].dhMax, 1.5)
                               / UCF(FLOW);
-            if ( Divider[k].qMin > Divider[k].qMax )
+            if ( Divider[k].qMin >= Divider[k].qMax )
                 report_writeErrorMsg(ERR_WEIR_DIVIDER, Node[j].ID);
         }
     }
@@ -1312,15 +1354,19 @@ double divider_getOutflow(int j, int k)
         else
         {
             // --- find fractional depth of flow over weir
-            f = (qIn - Divider[i].qMin) /
-                (Divider[i].qMax - Divider[i].qMin);
+            if ( Divider[i].qMax <= Divider[i].qMin ) qOut = 0.0;
+            else
+            {
+                f = (qIn - Divider[i].qMin) /
+                    (Divider[i].qMax - Divider[i].qMin);
 
-            // --- if weir surcharged, use orifice eqn.
-            if ( f > 1.0 ) qOut = Divider[i].qMax * sqrt(f);
-            
-            // --- otherwise use weir eqn.
-            else qOut = Divider[i].cWeir *
-                        pow(f*Divider[i].dhMax, 1.5) / UCF(FLOW);
+                // --- if weir surcharged, use orifice eqn.
+                if ( f > 1.0 ) qOut = Divider[i].qMax * sqrt(f);
+                
+                // --- otherwise use weir eqn.
+                else qOut = Divider[i].cWeir *
+                            pow(f*Divider[i].dhMax, 1.5) / UCF(FLOW);
+            }
         }
         break;
 
