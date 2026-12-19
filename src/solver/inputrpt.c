@@ -136,7 +136,9 @@ void inputrpt_writeInput()
             fprintf(Frpt.file,"\n  %-20s %10.2f%10.2f%10.2f%10.4f %-20s ",
                 Subcatch[i].ID, Subcatch[i].area*UCF(LANDAREA),
                 Subcatch[i].width*UCF(LENGTH),  Subcatch[i].fracImperv*100.0,
-                Subcatch[i].slope*100.0, Gage[Subcatch[i].gage].ID);
+                Subcatch[i].slope*100.0,
+                (Subcatch[i].gage >= 0 && Subcatch[i].gage < Nobjects[GAGE])
+                    ? Gage[Subcatch[i].gage].ID : "");
             if ( Subcatch[i].outNode >= 0 )
             {
                 fprintf(Frpt.file, "%-20s", Node[Subcatch[i].outNode].ID);

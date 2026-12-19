@@ -23,9 +23,10 @@
 /* Case-insensitive comparison of strings s1 and s2 */
 int  samestr(const char *s1, const char *s2)
 {
-   int i;
+   size_t i;
+   if (s1 == NULL || s2 == NULL) return(0);
    for (i=0; UCHAR(s1[i]) == UCHAR(s2[i]); i++)
-     if (!s1[i+1] && !s2[i+1]) return(1);
+     if (!s1[i]) return(1);
    return(0);
 }                                       /*  End of samestr  */
 
@@ -34,9 +35,11 @@ unsigned int hash(const char *str)
 {
     unsigned int sum1= 0, check1;
     unsigned long sum2= 0L;
+    if (str == NULL) return(0);
 	while(  '\0' != *str  )
     {
-        sum1 += UCHAR(*str);
+        unsigned char c = (unsigned char)*str;
+        sum1 += UCHAR(c);
         str++;
         if (  255 <= sum1  ) sum1 -= 255;
         sum2 += sum1;
@@ -58,8 +61,10 @@ HTtable *HTcreate()
 
 int     HTinsert(HTtable *ht, char *key, int data)
 {
-        unsigned int i = hash(key);
+        unsigned int i;
         struct HTentry *entry;
+        if ( ht == NULL || key == NULL ) return(0);
+        i = hash(key);
         if ( i >= HTMAXSIZE ) return(0);
         entry = (struct HTentry *) malloc(sizeof(struct HTentry));
         if (entry == NULL) return(0);
@@ -72,8 +77,10 @@ int     HTinsert(HTtable *ht, char *key, int data)
 
 int     HTfind(HTtable *ht, const char *key)
 {
-        unsigned int i = hash(key);
+        unsigned int i;
         struct HTentry *entry;
+        if ( ht == NULL || key == NULL ) return(NOTFOUND);
+        i = hash(key);
         if ( i >= HTMAXSIZE ) return(NOTFOUND);
         entry = ht[i];
         while (entry != NULL)
@@ -86,8 +93,10 @@ int     HTfind(HTtable *ht, const char *key)
 
 char    *HTfindKey(HTtable *ht, const char *key)
 {
-        unsigned int i = hash(key);
+        unsigned int i;
         struct HTentry *entry;
+        if ( ht == NULL || key == NULL ) return(NULL);
+        i = hash(key);
         if ( i >= HTMAXSIZE ) return(NULL);
         entry = ht[i];
         while (entry != NULL)
@@ -103,6 +112,7 @@ void    HTfree(HTtable *ht)
         struct HTentry *entry,
                        *nextentry;
         int i;
+        if (ht == NULL) return;
         for (i=0; i<HTMAXSIZE; i++)
         {
             entry = ht[i];
