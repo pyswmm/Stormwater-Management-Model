@@ -20,7 +20,7 @@
 //-----------------------------------------------------------------------------
 //  Imported variables
 //-----------------------------------------------------------------------------
-extern double Qcf[];                   // flow units conversion factors
+extern const double Qcf[];             // flow units conversion factors
                                        // (see swmm5.c)
 
 //-----------------------------------------------------------------------------                  
@@ -74,13 +74,13 @@ int iface_readFileParams(char* tok[], int ntoks)
 //  USE/SAVE  FileType  FileName
 //
 {
-    char  k;
+    int   k;
     int   j;
     char  fname[MAXFNAME+1];
 
     // --- determine file disposition and type
     if ( ntoks < 2 ) return error_setInpError(ERR_ITEMS, "");
-    k = (char)findmatch(tok[0], FileModeWords);
+    k = findmatch(tok[0], FileModeWords);
     if ( k < 0 ) return error_setInpError(ERR_KEYWORD, tok[0]);
     j = findmatch(tok[1], FileTypeWords);
     if ( j < 0 ) return error_setInpError(ERR_KEYWORD, tok[1]);
@@ -115,7 +115,7 @@ int iface_readFileParams(char* tok[], int ntoks)
 
       case RDII_FILE:
         Frdii.mode = k;
-        sstrncpy(Frdii.name, fname, MAXFNAME);
+        sstrncpy(Frdii.name, addAbsolutePath(fname), MAXFNAME);
         break;
 
       case INFLOWS_FILE:
@@ -178,8 +178,16 @@ void iface_closeRoutingFiles()
     FREE(IfaceNodes);
     if ( OldIfaceValues != NULL ) project_freeMatrix(OldIfaceValues);
     if ( NewIfaceValues != NULL ) project_freeMatrix(NewIfaceValues);
-    if ( Finflows.file )  fclose(Finflows.file);
-    if ( Foutflows.file ) fclose(Foutflows.file);
+    if ( Finflows.file )
+    {
+        fclose(Finflows.file);
+        Finflows.file = NULL;
+    }
+    if ( Foutflows.file )
+    {
+        fclose(Foutflows.file);
+        Foutflows.file = NULL;
+    }
 }
 
 //=============================================================================
@@ -206,7 +214,10 @@ int iface_getNumIfaceNodes(DateTime currentDate)
     if ( NewIfaceDate == NO_DATE ) return 0;
 
     // --- find fraction current date is bewteen old & new interface dates
-    IfaceFrac = (currentDate - OldIfaceDate) / (NewIfaceDate - OldIfaceDate);
+    if ( NewIfaceDate == OldIfaceDate )
+        IfaceFrac = 1.0;
+    else
+        IfaceFrac = (currentDate - OldIfaceDate) / (NewIfaceDate - OldIfaceDate);
     IfaceFrac = MAX(0.0, IfaceFrac);
     IfaceFrac = MIN(IfaceFrac, 1.0);
 
@@ -394,20 +405,25 @@ void openFileForInput()
     }
 
     // --- check for correct file type
-    fgets(line, MAXLINE, Finflows.file);
-    if ( !sscanf(line, "%s", s) || !strcomp(s, "SWMM5") )
+    line[0] = '\0';
+    if ( fgets(line, MAXLINE, Finflows.file) == NULL ||
+         sscanf(line, "%s", s) != 1 || !strcomp(s, "SWMM5") )
     {
         report_writeErrorMsg(ERR_ROUTING_FILE_FORMAT, Finflows.name);
         return;
     }
 
     // --- skip title line
-    fgets(line, MAXLINE, Finflows.file);
+    if ( fgets(line, MAXLINE, Finflows.file) == NULL )
+    {
+        report_writeErrorMsg(ERR_ROUTING_FILE_FORMAT, Finflows.name);
+        return;
+    }
 
     // --- read reporting time step (sec)
     IfaceStep = 0;
-    fgets(line, MAXLINE, Finflows.file);
-    if ( !sscanf(line, "%d", &IfaceStep) || IfaceStep <= 0 )
+    if ( fgets(line, MAXLINE, Finflows.file) == NULL ||
+         sscanf(line, "%d", &IfaceStep) != 1 || IfaceStep <= 0 )
     {
         report_writeErrorMsg(ERR_ROUTING_FILE_FORMAT, Finflows.name);
         return;
@@ -460,14 +476,18 @@ int  getIfaceFilePolluts()
     char  s2[MAXLINE+1];         
 
     // --- read number of pollutants (minus FLOW)
-    fgets(line, MAXLINE, Finflows.file);
+    line[0] = '\0';
     NumIfacePolluts = -1;
-    if (sscanf(line, "%d", &NumIfacePolluts))
+    if ( fgets(line, MAXLINE, Finflows.file) == NULL )
+        return ERR_ROUTING_FILE_FORMAT;
+    if ( sscanf(line, "%d", &NumIfacePolluts) == 1 && NumIfacePolluts > 0 )
         NumIfacePolluts--;
-    if ( NumIfacePolluts < 0 ) return ERR_ROUTING_FILE_FORMAT;
+    else
+        return ERR_ROUTING_FILE_FORMAT;
 
     // --- read flow units
-    fgets(line, MAXLINE, Finflows.file);
+    if ( fgets(line, MAXLINE, Finflows.file) == NULL )
+        return ERR_ROUTING_FILE_FORMAT;
     if (sscanf(line, "%s %s", s1, s2) < 2)
         return ERR_ROUTING_FILE_FORMAT;
     if ( !strcomp(s1, "FLOW") )
@@ -485,16 +505,16 @@ int  getIfaceFilePolluts()
     }
 
     // --- read pollutant names & units
-    if ( NumIfacePolluts > 0 && Nobjects[POLLUT] > 0 )
+    if ( NumIfacePolluts > 0 )
     {
         // --- check each pollutant name on file with project's pollutants
         for (i=0; i<NumIfacePolluts; i++)
         {
-            if ( feof(Finflows.file) )
+            if ( fgets(line, MAXLINE, Finflows.file) == NULL )
                 return ERR_ROUTING_FILE_FORMAT;
-            fgets(line, MAXLINE, Finflows.file);
             if ( sscanf(line, "%s %s", s1, s2) < 2 )
                 return ERR_ROUTING_FILE_FORMAT;
+            if ( Nobjects[POLLUT] == 0 ) continue;
             j = project_findObject(POLLUT, s1);
             if ( j < 0 ) continue;
             if ( !strcomp(s2, QualUnitsWords[Pollut[j].units]) )
@@ -519,8 +539,10 @@ int getIfaceFileNodes()
     char  s[MAXLINE+1];                // general string variable
 
     // --- read number of interface nodes
-    fgets(line, MAXLINE, Finflows.file);
-    if ( !sscanf(line, "%d", &NumIfaceNodes) || NumIfaceNodes <= 0 )
+    line[0] = '\0';
+    NumIfaceNodes = 0;
+    if ( fgets(line, MAXLINE, Finflows.file) == NULL ||
+         sscanf(line, "%d", &NumIfaceNodes) != 1 || NumIfaceNodes <= 0 )
         return ERR_ROUTING_FILE_FORMAT;
 
     // --- allocate memory for interface nodes index array
@@ -530,18 +552,16 @@ int getIfaceFileNodes()
     // --- read names of interface nodes from file & save their indexes
     for ( i=0; i<NumIfaceNodes; i++ )
     {
-        if ( feof(Finflows.file) )
-            return ERR_ROUTING_FILE_FORMAT;
         IfaceNodes[i] = 0;
-        fgets(line, MAXLINE, Finflows.file);
-        if (!sscanf(line, "%s", s))
+        if ( fgets(line, MAXLINE, Finflows.file) == NULL ||
+             sscanf(line, "%s", s) != 1 )
             return ERR_ROUTING_FILE_FORMAT;
         IfaceNodes[i] = project_findObject(NODE, s);
     }
 
     // --- skip over column headings line
-    if ( feof(Finflows.file) ) return ERR_ROUTING_FILE_FORMAT;
-    fgets(line, MAXLINE, Finflows.file);
+    if ( fgets(line, MAXLINE, Finflows.file) == NULL )
+        return ERR_ROUTING_FILE_FORMAT;
     return 0;
 }
 
@@ -559,13 +579,14 @@ void readNewIfaceValues()
     int    yr = 0, mon = 0, day = 0,
 		   hr = 0, min = 0, sec = 0;   // year, month, day, hour, minute, second
     char   line[MAXLINE+1];            // line from interface file
+    DateTime d;
 
     // --- read a line for each interface node
     NewIfaceDate = NO_DATE;
+    line[0] = '\0';
     for (i=0; i<NumIfaceNodes; i++)
     {
-        if ( feof(Finflows.file) ) return;
-        fgets(line, MAXLINE, Finflows.file);
+        if ( fgets(line, MAXLINE, Finflows.file) == NULL ) return;
 
         // --- parse date & time from line
         if ( strtok(line, SEPSTR) == NULL ) return;
@@ -604,8 +625,9 @@ void readNewIfaceValues()
     }
 
     // --- encode date & time values
-    NewIfaceDate = datetime_encodeDate(yr, mon, day) +
-                   datetime_encodeTime(hr, min, sec);
+    d = datetime_encodeDate(yr, mon, day);
+    if ( d == NO_DATE ) return;
+    NewIfaceDate = d + datetime_encodeTime(hr, min, sec);
 }
 
 //=============================================================================

@@ -86,6 +86,7 @@ void hotstart_close()
         saveRunoff();
         saveRouting();
         fclose(Fhotstart2.file);
+        Fhotstart2.file = NULL;
     }
 }
 
@@ -104,33 +105,40 @@ int openHotstartFile1()
     int   nPollut;
     int   nLandUses;
     int   flowUnits;
-    char  fStamp[]     = "SWMM5-HOTSTART";
     char  fileStamp[]  = "SWMM5-HOTSTART";
-    char  fStampx[]    = "SWMM5-HOTSTARTx";
     char  fileStamp2[] = "SWMM5-HOTSTART2";
     char  fileStamp3[] = "SWMM5-HOTSTART3";
     char  fileStamp4[] = "SWMM5-HOTSTART4";
+    char  fStamp[sizeof(fileStamp)]   = {0};
+    char  fStampx[sizeof(fileStamp2)] = {0};
 
     // --- try to open the file
     if ( Fhotstart1.mode != USE_FILE ) return TRUE;
-    if ( (Fhotstart1.file = fopen(Fhotstart1.name, "r+b")) == NULL)
+    if ( (Fhotstart1.file = fopen(Fhotstart1.name, "rb")) == NULL)
     {
         report_writeErrorMsg(ERR_HOTSTART_FILE_OPEN, Fhotstart1.name);
         return FALSE;
     }
 
     // --- check that file contains proper header records
-    fread(fStampx, sizeof(char), strlen(fileStamp2), Fhotstart1.file);
-    if      ( strcmp(fStampx, fileStamp4) == 0 ) fileVersion = 4;
-    else if ( strcmp(fStampx, fileStamp3) == 0 ) fileVersion = 3;
-    else if ( strcmp(fStampx, fileStamp2) == 0 ) fileVersion = 2;
-    else
+    if ( fread(fStampx, sizeof(char), strlen(fileStamp2), Fhotstart1.file)
+         == strlen(fileStamp2) )
+    {
+        if      ( strcmp(fStampx, fileStamp4) == 0 ) fileVersion = 4;
+        else if ( strcmp(fStampx, fileStamp3) == 0 ) fileVersion = 3;
+        else if ( strcmp(fStampx, fileStamp2) == 0 ) fileVersion = 2;
+        else fileVersion = 0;
+    }
+    else fileVersion = 0;
+    if ( fileVersion == 0 )
     {
         rewind(Fhotstart1.file);
-        fread(fStamp, sizeof(char), strlen(fileStamp), Fhotstart1.file);
-        if ( strcmp(fStamp, fileStamp) != 0 )
+        if ( fread(fStamp, sizeof(char), strlen(fileStamp), Fhotstart1.file)
+             != strlen(fileStamp) || strcmp(fStamp, fileStamp) != 0 )
         {
             report_writeErrorMsg(ERR_HOTSTART_FILE_FORMAT, "");
+            fclose(Fhotstart1.file);
+            Fhotstart1.file = NULL;
             return FALSE;
         }
         fileVersion = 1;
@@ -164,13 +172,16 @@ int openHotstartFile1()
     ||   flowUnits != FlowUnits )
     {
          report_writeErrorMsg(ERR_HOTSTART_FILE_FORMAT, "");
+         fclose(Fhotstart1.file);
+         Fhotstart1.file = NULL;
          return FALSE;
     }
 
     // --- read contents of the file and close it
     if ( fileVersion >= 3 ) readRunoff();
-    readRouting();
+    if ( !ErrorCode ) readRouting();
     fclose(Fhotstart1.file);
+    Fhotstart1.file = NULL;
     if ( ErrorCode ) return FALSE;
     else return TRUE;
 }
@@ -416,7 +427,7 @@ void  saveRunoff(void)
                 for (j=0; j<Nobjects[POLLUT]; j++)
                 {
                     x[0] = Subcatch[i].landFactor[k].buildup[j];
-                    fwrite(x, sizeof(double), Nobjects[POLLUT], f);
+                    fwrite(&x[0], sizeof(double), 1, f);
                 }
                 x[0] = Subcatch[i].landFactor[k].lastSwept;
                 fwrite(x, sizeof(double), 1, f);
@@ -503,14 +514,11 @@ int  readFloat(float *x, FILE* f)
 //  Purpose: reads a floating point value from a hot start file
 //
 {
-    // --- read a value from the file
-    fread(x, sizeof(float), 1, f);
-
-    // --- test if the value is NaN (not a number)
-    if ( *(x) != *(x) )
+    // --- read a value from the file and verify it is finite
+    if ( fread(x, sizeof(float), 1, f) != 1 || !isfinite(*x) )
     {
         report_writeErrorMsg(ERR_HOTSTART_FILE_READ, "");
-        *(x) = 0.0;
+        *(x) = 0.0f;
         return FALSE;
     }
     return TRUE;
@@ -525,19 +533,11 @@ int  readDouble(double* x, FILE* f)
 //  Purpose: reads a floating point value from a hot start file
 //
 {
-    // --- read a value from the file
-    if ( feof(f) )
-    {    
-        *(x) = 0.0;
-        report_writeErrorMsg(ERR_HOTSTART_FILE_READ, "");
-        return FALSE;
-    }
-    fread(x, sizeof(double), 1, f);
-
-    // --- test if the value is NaN (not a number)
-    if ( *(x) != *(x) )
+    // --- read a value from the file and verify it is finite
+    if ( fread(x, sizeof(double), 1, f) != 1 || !isfinite(*x) )
     {
         *(x) = 0.0;
+        report_writeErrorMsg(ERR_HOTSTART_FILE_READ, "");
         return FALSE;
     }
     return TRUE;

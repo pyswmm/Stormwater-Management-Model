@@ -230,9 +230,17 @@ void    writeGroundwater(void)
         x[2] = Subcatch[j].groundwater->stats.deepFlow * UCF(RAINDEPTH);
         x[3] = Subcatch[j].groundwater->stats.latFlow * UCF(RAINDEPTH);
         x[4] = Subcatch[j].groundwater->stats.maxFlow * UCF(FLOW) * Subcatch[j].area;
-        x[5] = Subcatch[j].groundwater->stats.avgUpperMoist / totalSeconds;
-        x[6] = Subcatch[j].groundwater->stats.avgWaterTable * UCF(LENGTH) /
-               totalSeconds;
+        if ( totalSeconds > 0.0 )
+        {
+            x[5] = Subcatch[j].groundwater->stats.avgUpperMoist / totalSeconds;
+            x[6] = Subcatch[j].groundwater->stats.avgWaterTable * UCF(LENGTH) /
+                   totalSeconds;
+        }
+        else
+        {
+            x[5] = 0.0;
+            x[6] = 0.0;
+        }
         x[7] = Subcatch[j].groundwater->stats.finalUpperMoist;
         x[8] = Subcatch[j].groundwater->stats.finalWaterTable * UCF(LENGTH);
         for (i = 0; i < 9; i++) fprintf(Frpt.file, " %8.2f", x[i]);
@@ -340,7 +348,8 @@ void writeNodeDepths()
         fprintf(Frpt.file, " %-9s ", NodeTypeWords[Node[j].type]);
         getElapsedTime(NodeStats[j].maxDepthDate, &days, &hrs, &mins);
         fprintf(Frpt.file, "%7.2f  %7.2f  %7.2f  %4d  %02d:%02d  %10.2f",
-            NodeStats[j].avgDepth / ReportStepCount * UCF(LENGTH),
+            ReportStepCount > 0 ?
+                NodeStats[j].avgDepth / ReportStepCount * UCF(LENGTH) : 0.0,
             NodeStats[j].maxDepth * UCF(LENGTH),
             (NodeStats[j].maxDepth + Node[j].invertElev) * UCF(LENGTH),
             days, hrs, mins, NodeStats[j].maxRptDepth);
@@ -543,7 +552,8 @@ void writeStorageVolumes()
             if ( Node[j].type != STORAGE ) continue;
             k = Node[j].subIndex;
             fprintf(Frpt.file, "\n  %-20s", Node[j].ID);
-            avgVol = StorageStats[k].avgVol / (double)ReportStepCount;
+            avgVol = ReportStepCount > 0 ?
+                StorageStats[k].avgVol / (double)ReportStepCount : 0.0;
             maxVol = StorageStats[k].maxVol;
             pctMaxVol = 0.0;
             pctAvgVol = 0.0;
@@ -591,8 +601,12 @@ void writeOutfallLoads()
     if ( Nnodes[OUTFALL] > 0 )
     {
         // --- initial totals
-        totals = (double *) calloc(Nobjects[POLLUT], sizeof(double));
-        for (p=0; p<Nobjects[POLLUT]; p++) totals[p] = 0.0;
+        totals = NULL;
+        if ( Nobjects[POLLUT] > 0 )
+        {
+            totals = (double *) calloc(Nobjects[POLLUT], sizeof(double));
+            if ( !totals ) return;
+        }
         flowSum = 0.0;
         freqSum = 0.0;
         volSum  = 0.0;
@@ -638,7 +652,8 @@ void writeOutfallLoads()
 
             // --- print node ID, flow freq., avg. flow, max. flow & flow vol.
             fprintf(Frpt.file, "\n  %-20s", Node[j].ID);
-            x = 100.*flowCount/(double)ReportStepCount;
+            x = ReportStepCount > 0 ?
+                100.*flowCount/(double)ReportStepCount : 0.0;
             fprintf(Frpt.file, "%7.2f", x);
             freqSum += x;
             if ( flowCount > 0 )
@@ -757,8 +772,11 @@ void writeLinkFlows()
             v = LinkStats[j].maxVeloc*UCF(LENGTH);
             if (v > 50.0) fprintf(Frpt.file, "    >50.00");
             else fprintf(Frpt.file, "   %7.2f", v);
-            fprintf(Frpt.file, "  %6.2f", LinkStats[j].maxFlow / Link[j].qFull /
-                (double)Conduit[k].barrels);
+            if (Link[j].qFull > 0.0 && Conduit[k].barrels > 0)
+                fprintf(Frpt.file, "  %6.2f", LinkStats[j].maxFlow / Link[j].qFull /
+                    (double)Conduit[k].barrels);
+            else
+                fprintf(Frpt.file, "        ");
         }
         else fprintf(Frpt.file, "                  ");
 
@@ -785,7 +803,7 @@ void writeFlowClass()
 //
 {
     int   i, j, k;
-    double totalSeconds = RoutingTimeSpan;
+    double t, totalSeconds = RoutingTimeSpan;
 
     if ( RouteModel != DW ) return;
     WRITE("");
@@ -808,12 +826,14 @@ void writeFlowClass()
         fprintf(Frpt.file, "  %6.2f ", Conduit[k].modLength / Conduit[k].length);
         for ( i=0; i<MAX_FLOW_CLASSES; i++ )
         {
-            fprintf(Frpt.file, "  %4.2f",
-                LinkStats[j].timeInFlowClass[i] /= totalSeconds);              //5.2
-                                                   //(double)ReportStepCount);
+            t = totalSeconds > 0.0 ?
+                LinkStats[j].timeInFlowClass[i] / totalSeconds : 0.0;
+            fprintf(Frpt.file, "  %4.2f", t);
         }
-        fprintf(Frpt.file, "  %4.2f", LinkStats[j].timeNormalFlow / totalSeconds);
-        fprintf(Frpt.file, "  %4.2f", LinkStats[j].timeInletControl / totalSeconds);
+        fprintf(Frpt.file, "  %4.2f",
+            totalSeconds > 0.0 ? LinkStats[j].timeNormalFlow / totalSeconds : 0.0);
+        fprintf(Frpt.file, "  %4.2f",
+            totalSeconds > 0.0 ? LinkStats[j].timeInletControl / totalSeconds : 0.0);
     }
     WRITE("");
 }
@@ -893,7 +913,8 @@ void writePumpFlows()
         if ( Link[j].type != PUMP ) continue;
         k = Link[j].subIndex;
         fprintf(Frpt.file, "\n  %-20s", Link[j].ID);
-        pctUtilized = PumpStats[k].utilized / totalSeconds * 100.0;
+        pctUtilized = totalSeconds > 0.0 ?
+            PumpStats[k].utilized / totalSeconds * 100.0 : 0.0;
         avgFlow = PumpStats[k].avgFlow;
         if ( PumpStats[k].totalPeriods > 0 )
             avgFlow /=  PumpStats[k].totalPeriods;

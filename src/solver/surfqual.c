@@ -259,29 +259,52 @@ void  surfqual_getWashoff(int j, double runoff, double tStep)
     {
         // --- convert washoff load to a concentration
         cOut = 0.0;
-        if ( vOut1 > 0.0 && hasOutflow ) cOut = OutflowLoad[p] / vOut1;
-
-        // --- assign any difference between pre- and post-LID
-        //     subcatchment outflow loads to BMP removal
-        if ( Subcatch[j].lidArea > 0.0 )
-        {    
-            massLoad = cOut * (vOut1 - vOut2) * Pollut[p].mcf;
-            if (massLoad > 0.0)
-                massbal_updateLoadingTotals(BMP_REMOVAL_LOAD, p, massLoad);
-        }
-
-        // --- update subcatchment's cumulative runoff load in lbs (or kg)
-        massLoad = cOut * vOut2 * Pollut[p].mcf;
-        Subcatch[j].totalLoad[p] += massLoad;
-
-        // --- update mass balance for surface runoff load routed to a
-        //     conveyance system node
-        //     (loads from LID drains are accounted for below since they
-        //     can go to different outlets than parent subcatchment)
-        if ( (Subcatch[j].outNode >= 0 || Subcatch[j].outSubcatch == j) )
+        if ( hasOutflow )
         {
-            massLoad = cOut * vSurfOut * Pollut[p].mcf;
-            massbal_updateLoadingTotals(RUNOFF_LOAD, p, massLoad);
+            if ( vOut1 > 0.0 ) cOut = OutflowLoad[p] / vOut1;
+
+            // --- assign any difference between pre- and post-LID
+            //     subcatchment outflow loads to BMP removal
+            if ( Subcatch[j].lidArea > 0.0 )
+            {
+                massLoad = cOut * (vOut1 - vOut2) * Pollut[p].mcf;
+                if (massLoad > 0.0)
+                    massbal_updateLoadingTotals(BMP_REMOVAL_LOAD, p, massLoad);
+            }
+
+            // --- update subcatchment's cumulative runoff load in lbs (or kg)
+            massLoad = cOut * vOut2 * Pollut[p].mcf;
+            Subcatch[j].totalLoad[p] += massLoad;
+
+            // --- update mass balance for surface runoff load routed to a
+            //     conveyance system node
+            //     (loads from LID drains are accounted for below since they
+            //     can go to different outlets than parent subcatchment)
+            if ( (Subcatch[j].outNode >= 0 || Subcatch[j].outSubcatch == j) )
+            {
+                massLoad = cOut * vSurfOut * Pollut[p].mcf;
+                massbal_updateLoadingTotals(RUNOFF_LOAD, p, massLoad);
+            }
+        }
+        else if ( OutflowLoad[p] > 0.0 )
+        {
+            double bmpLoad = 0.0;
+            double remLoad;
+            if ( Subcatch[j].lidArea > 0.0 && vOut1 > 0.0 && vOut1 > vOut2 )
+            {
+                bmpLoad = OutflowLoad[p] * ((vOut1 - vOut2) / vOut1);
+                massbal_updateLoadingTotals(BMP_REMOVAL_LOAD, p,
+                    bmpLoad * Pollut[p].mcf);
+            }
+            remLoad = OutflowLoad[p] - bmpLoad;
+            if ( remLoad > 0.0 )
+            {
+                if ( Subcatch[j].lidArea < area )
+                    Subcatch[j].pondedQual[p] += remLoad;
+                else
+                    massbal_updateLoadingTotals(FINAL_LOAD, p,
+                        remLoad * Pollut[p].mcf);
+            }
         }
         
         // --- save new washoff concentration
@@ -334,7 +357,8 @@ void findPondedLoads(int j, double tStep)
            wInfil,      // pollutant load lost to infiltration (mass)
            wOutflow,    // ponded water contribution to runoff load (mass)
            fullArea,    // full subcatchment area (ft2)
-           nonLidArea;  // non-LID area (ft2)
+           nonLidArea,  // non-LID area (ft2)
+           pondedVol;   // remaining ponded water volume (ft3)
 
     // --- subcatchment and non-LID areas
     if ( Subcatch[j].area == Subcatch[j].lidArea ) return;
@@ -357,6 +381,7 @@ void findPondedLoads(int j, double tStep)
             massbal_updateLoadingTotals(FINAL_LOAD, p,
                 Subcatch[j].pondedQual[p] * Pollut[p].mcf);
             Subcatch[j].pondedQual[p] = 0.0;
+            Subcatch[j].concPonded[p] = 0.0;
         }
         else
         {
@@ -383,9 +408,10 @@ void findPondedLoads(int j, double tStep)
                 bmpRemoval*Pollut[p].mcf);
             wOutflow -= bmpRemoval;
 
-            // --- update ponded mass (using newly computed ponded depth)
-            Subcatch[j].pondedQual[p] = cPonded * subcatch_getDepth(j) * nonLidArea;
-            Subcatch[j].concPonded[p] = cPonded;  // (OWA Addition)
+            // --- update ponded mass (conserving mass across evaporation)
+            pondedVol = subcatch_getDepth(j) * nonLidArea;
+            Subcatch[j].pondedQual[p] = wPonded;
+            Subcatch[j].concPonded[p] = (pondedVol > 0.0) ? wPonded / pondedVol : 0.0;
             OutflowLoad[p] += wOutflow;
         }
     }
