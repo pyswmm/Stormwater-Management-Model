@@ -100,6 +100,13 @@ int street_readParams(char* tok[], int ntoks)
         if (!getDouble(tok[6], &x[6]) || x[6] < 0.0)
             return error_setInpError(ERR_NUMBER, tok[6]);
 
+    // --- gutter depression requires a positive gutter width
+    if (x[5] > 0.0)
+    {
+        if (ntoks < 7) return error_setInpError(ERR_ITEMS, "");
+        if (x[6] <= 0.0) return error_setInpError(ERR_NUMBER, tok[6]);
+    }
+
     // --- read if 1- or 2-sided
     sides = 2;
     if (ntoks > 7)
