@@ -21,7 +21,8 @@ error_handle_t* new_errormanager(void (*p_error_message)(int, char*, int))
 	error_handle_t* error_handle;
 	error_handle = (error_handle_t*)calloc(1, sizeof(error_handle_t));
 
-	error_handle->p_msg_lookup = p_error_message;
+	if (error_handle != NULL)
+		error_handle->p_msg_lookup = p_error_message;
 
 	return error_handle;
 }
@@ -41,7 +42,7 @@ int set_error(error_handle_t* error_handle, int errorcode)
 {
 	// If the error code is 0 no action is taken and 0 is returned.
 	// This is a feature not a bug.
-	if (errorcode)
+	if (error_handle != NULL && errorcode)
 		error_handle->error_status = errorcode;
 
 	return errorcode;
@@ -56,10 +57,10 @@ char* check_error(error_handle_t* error_handle)
 {
 	char* temp = NULL;
 
-	if (error_handle->error_status != 0) {
+	if (error_handle != NULL && error_handle->error_status != 0) {
 		temp = (char*) calloc(ERR_MAXMSG, sizeof(char));
 
-		if (temp)
+		if (temp && error_handle->p_msg_lookup != NULL)
 			error_handle->p_msg_lookup(error_handle->error_status, temp, ERR_MAXMSG);
 	}
 	return temp;
@@ -70,5 +71,6 @@ void clear_error(error_handle_t* error_handle)
 // Purpose: Clears the error from the handle.
 //
 {
-	error_handle->error_status = 0;
+	if (error_handle != NULL)
+		error_handle->error_status = 0;
 }

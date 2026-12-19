@@ -448,7 +448,12 @@ void output_openOutFile()
     else
     {
         Fout.mode = SCRATCH_FILE;
-        getTempFileName(Fout.name);
+        if (getTempFileName(Fout.name) == NULL)
+        {
+            writecon(FMT14);
+            ErrorCode = ERR_OUT_FILE;
+            return;
+        }
     }
 
     // --- try to open the file
@@ -594,7 +599,10 @@ void output_saveSubcatchResults(double reportTime, FILE* file)
     }
 
     // --- find where current reporting time lies between latest runoff times
-    f = (reportTime - OldRunoffTime) / (NewRunoffTime - OldRunoffTime);
+    {
+        double dt = NewRunoffTime - OldRunoffTime;
+        f = (dt != 0.0) ? (reportTime - OldRunoffTime) / dt : 1.0;
+    }
 
     // --- write subcatchment results to file
     for ( j=0; j<Nobjects[SUBCATCH]; j++)
@@ -651,8 +659,8 @@ void output_saveNodeResults(double reportTime, FILE* file)
     int j;
 
     // --- find where current reporting time lies between latest routing times
-    double f = (reportTime - OldRoutingTime) /
-               (NewRoutingTime - OldRoutingTime);
+    double dt = NewRoutingTime - OldRoutingTime;
+    double f = (dt != 0.0) ? (reportTime - OldRoutingTime) / dt : 1.0;
 
     // --- write node results to file
     for (j=0; j<Nobjects[NODE]; j++)
@@ -683,7 +691,10 @@ void output_saveLinkResults(double reportTime, FILE* file)
     double z;
 
     // --- find where current reporting time lies between latest routing times
-    f = (reportTime - OldRoutingTime) / (NewRoutingTime - OldRoutingTime);
+    {
+        double dt = NewRoutingTime - OldRoutingTime;
+        f = (dt != 0.0) ? (reportTime - OldRoutingTime) / dt : 1.0;
+    }
 
     // --- write link results to file
     for (j=0; j<Nobjects[LINK]; j++)
@@ -729,10 +740,10 @@ void output_readSubcatchResults(long period, int index)
 //           period.
 //
 {
-    long offset = index*NumSubcatchVars;
+    F_OFF offset = (F_OFF)index * (F_OFF)NumSubcatchVars;
     F_OFF p = period;
     F_OFF bytePos = OutputStartPos + (p-1)*BytesPerPeriod +
-        sizeof(REAL8) + (F_OFF)offset * sizeof(REAL4);
+        sizeof(REAL8) + offset * sizeof(REAL4);
     F_SEEK(Fout.file, bytePos, SEEK_SET);
     fread(SubcatchResults, sizeof(REAL4), NumSubcatchVars, Fout.file);
 }
@@ -747,10 +758,11 @@ void output_readNodeResults(long period, int index)
 //  Purpose: reads computed results for a node at a specific time period.
 //
 {
-    long offset = NumSubcatch*NumSubcatchVars + index*NumNodeVars;
+    F_OFF offset = (F_OFF)NumSubcatch * (F_OFF)NumSubcatchVars +
+        (F_OFF)index * (F_OFF)NumNodeVars;
     F_OFF p = period;
     F_OFF bytePos = OutputStartPos + (p-1)*BytesPerPeriod +
-        sizeof(REAL8) + (F_OFF)offset * sizeof(REAL4);
+        sizeof(REAL8) + offset * sizeof(REAL4);
     F_SEEK(Fout.file, bytePos, SEEK_SET);
     fread(NodeResults, sizeof(REAL4), NumNodeVars, Fout.file);
 }
@@ -765,13 +777,16 @@ void output_readLinkResults(long period, int index)
 //  Purpose: reads computed results for a link at a specific time period.
 //
 {
-    long offset = (NumSubcatch*NumSubcatchVars + NumNodes*NumNodeVars + index*NumLinkVars);
+    F_OFF offset = (F_OFF)NumSubcatch * (F_OFF)NumSubcatchVars +
+        (F_OFF)NumNodes * (F_OFF)NumNodeVars +
+        (F_OFF)index * (F_OFF)NumLinkVars;
     F_OFF p = period;
     F_OFF bytePos = OutputStartPos + (p-1)*BytesPerPeriod +
-        sizeof(REAL8) + (F_OFF)offset * sizeof(REAL4);
+        sizeof(REAL8) + offset * sizeof(REAL4);
     F_SEEK(Fout.file, bytePos, SEEK_SET);
     fread(LinkResults, sizeof(REAL4), NumLinkVars, Fout.file);
-    fread(SysResults, sizeof(REAL4), MAX_SYS_RESULTS, Fout.file);
+    if (index == NumLinks - 1)
+        fread(SysResults, sizeof(REAL4), MAX_SYS_RESULTS, Fout.file);
 }
 
 //=============================================================================
@@ -925,7 +940,7 @@ void output_saveAvgResults(FILE* file)
         // --- determine the node's average results
         for (j = 0; j < NumNodeVars; j++)
         {
-            NodeResults[j] = AvgNodeResults[i].xAvg[j] / Nsteps;
+            NodeResults[j] = (Nsteps > 0) ? AvgNodeResults[i].xAvg[j] / Nsteps : 0.0f;
         }
 
         // --- save average results to file
@@ -945,7 +960,7 @@ void output_saveAvgResults(FILE* file)
         // --- determine the link's average results
         for (j = 0; j < NumLinkVars; j++)
         {
-            LinkResults[j] = AvgLinkResults[i].xAvg[j] / Nsteps;
+            LinkResults[j] = (Nsteps > 0) ? AvgLinkResults[i].xAvg[j] / Nsteps : 0.0f;
         }
 
         // --- save average results to file
