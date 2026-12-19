@@ -8,6 +8,7 @@
  *              US EPA - ORD/CESER
  */
 
+#include <limits.h>
 #include "timer.h"
 
 
@@ -34,26 +35,28 @@ char *format_time(char *time, long ms)
 {
     size_t n = (size_t)(TIMER_LEN + 1);
 
+    if (time == NULL)
+        return NULL;
+
     if (ms < 1)
         snprintf(time, n, "0.00s");
     else if ( ms < 1000 )
         snprintf(time, n, "< 1.00s");
+    else if ( ms < 59995 )
+        snprintf(time, n, "%3.2fs", ms * 0.001);
     else {
-        // Compute hours elapsed
-        long hrs = ms/(3600*1000);
-        ms -= hrs*3600*1000;
-        // Compute minutes elapsed
-        long mins = ms/(60*1000);
-        ms -= mins*60*1000;
-        // Compute seconds elapsed
-        double secs = ms*0.001;
+        // Round to nearest whole second with carry across minutes and hours
+        long total_secs = (ms <= LONG_MAX - 500) ? (ms + 500) / 1000 : ms / 1000;
+        long hrs = total_secs / 3600;
+        unsigned int mins = (unsigned int)((total_secs % 3600) / 60);
+        unsigned int secs = (unsigned int)(total_secs % 60);
 
-        if (hrs > 0)
-            snprintf(time, n, "%2ld:%2ld:%02.0f", hrs, mins, secs);
-        else if (mins > 0)
-            snprintf(time, n, "%2ld:%02.0f", mins, secs);
+        if (hrs > 99)
+            snprintf(time, n, ">99h");
+        else if (hrs > 0)
+            snprintf(time, n, "%2u:%02u:%02u", (unsigned int)hrs, mins, secs);
         else
-            snprintf(time, n, "%3.2fs", secs);
+            snprintf(time, n, "%2u:%02u", mins, secs);
     }
 
     return time;

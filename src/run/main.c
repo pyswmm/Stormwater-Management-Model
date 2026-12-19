@@ -15,6 +15,7 @@
 #include "swmm5.h"
 
 // OWA Addition #################################################################
+#include <limits.h>
 #include <math.h>
 #include "timer.h"
 #include "toolkit.h"
@@ -49,20 +50,35 @@ void progress_bar(double *ratio)
 {
     char bar[BAR_LEN + 1] = {'\0'};
 
+    // Clamp progress ratio to [0.0, 1.0] and guard against NaN/Inf
+    double r = (ratio != NULL && isfinite(*ratio)) ? *ratio : 0.0;
+    if (r < 0.0)
+        r = 0.0;
+    else if (r > 1.0)
+        r = 1.0;
+
     // Create progress bar
-    long prog_len = lround(*ratio * BAR_LEN);
+    long prog_len = lround(r * BAR_LEN);
+    if (prog_len < 0)
+        prog_len = 0;
+    else if (prog_len > BAR_LEN)
+        prog_len = BAR_LEN;
     memset(bar, ' ', (size_t)BAR_LEN);
     if (prog_len < BAR_LEN)
-        memset(bar, '>', (size_t)(prog_len + 1));
-    memset(bar, '=', (size_t)prog_len);
+        bar[prog_len] = '>';
+    if (prog_len > 0)
+        memset(bar, '=', (size_t)prog_len);
 
     // Compute percent complete
-    double pct = *ratio * 100.0;
+    double pct = r * 100.0;
 
     // Compute time remaining using naive approach
     long t_r = 0;
-    if (*ratio > 0.0)
-        t_r = lround((1.0 - *ratio) * (current_time_millis() - Start) / *ratio);
+    if (r > 0.0) {
+        double est = (1.0 - r) * (double)(current_time_millis() - Start) / r;
+        if (isfinite(est) && est > 0.0 && est < (double)LONG_MAX)
+            t_r = lround(est);
+    }
 
     // Format and print progress
     char msg[MSG_LEN + 1] = {'\0'};
