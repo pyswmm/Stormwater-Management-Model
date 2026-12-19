@@ -521,6 +521,7 @@ void checkDummyLinks()
               Pump[Link[i].subIndex].type == IDEAL_PUMP) )
         {
             j = Link[i].node1;
+            if ( Link[i].direction < 0 ) j = Link[i].node2;
             if ( marked[j] > 0 )
             {
                 report_writeErrorMsg(ERR_DUMMY_LINK, Node[j].ID);

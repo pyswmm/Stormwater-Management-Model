@@ -288,8 +288,10 @@ void validateGeneralLayout()
     for ( j = 0; j < Nobjects[LINK]; j++ )
     {
         // --- update inflow link count of downstream node
-        i = Link[j].node1;
-        if ( Node[i].type != OUTFALL ) i = Link[j].node2;
+        if ( Node[Link[j].node1].type == OUTFALL ) i = Link[j].node1;
+        else if ( Node[Link[j].node2].type == OUTFALL ) i = Link[j].node2;
+        else if ( Link[j].direction < 0 ) i = Link[j].node1;
+        else i = Link[j].node2;
         Node[i].inflow += 1.0;
 
         // --- if link is dummy link or ideal pump then it must
@@ -363,6 +365,8 @@ void initNodeDepths(void)
         Node[n].inflow += y;
         Node[n].outflow += 1.0;
         n = Link[i].node2;
+        if ( Link[i].newDepth > FUDGE ) y = Link[i].newDepth + Link[i].offset2;
+        else y = 0.0;
         Node[n].inflow += y;
         Node[n].outflow += 1.0;
     }
@@ -493,7 +497,22 @@ void initLinks(int routingModel)
             Conduit[k].q2 = Conduit[k].q1;
 
             // --- find areas based on initial flow depth
-            Conduit[k].a1 = xsect_getAofY(&Link[i].xsect, Link[i].newDepth);
+            if ( routingModel == DW && Fhotstart1.mode == NO_FILE &&
+                 Link[i].q0 == 0.0 )
+            {
+                double y1 = Node[Link[i].node1].newDepth - Link[i].offset1;
+                double y2 = Node[Link[i].node2].newDepth - Link[i].offset2;
+                y1 = MAX(y1, FUDGE);
+                y1 = MIN(y1, Link[i].xsect.yFull);
+                y2 = MAX(y2, FUDGE);
+                y2 = MIN(y2, Link[i].xsect.yFull);
+                Conduit[k].a1 = 0.5 * (xsect_getAofY(&Link[i].xsect, y1) +
+                                       xsect_getAofY(&Link[i].xsect, y2));
+            }
+            else
+            {
+                Conduit[k].a1 = xsect_getAofY(&Link[i].xsect, Link[i].newDepth);
+            }
             Conduit[k].a2 = Conduit[k].a1;
 
             // --- compute initial volume from area
@@ -769,14 +788,15 @@ int steadyflow_execute(int j, double* qin, double* qout, double tStep)
         else 
         {
             // --- adjust flow for evap and infil losses
-            q -= link_getLossRate(j, SF, q, tStep);
+            double qLoss = link_getLossRate(j, SF, q, tStep);
+            q -= qLoss;
          
             // --- flow can't exceed full flow 
             if ( q > Link[j].qFull )
             {
                 q = Link[j].qFull;
                 Conduit[k].a1 = Link[j].xsect.aFull;
-                (*qin) = q * Conduit[k].barrels;
+                (*qin) = (q + qLoss) * Conduit[k].barrels;
             }
 
             // --- infer flow area from flow rate 

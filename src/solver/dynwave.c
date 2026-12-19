@@ -268,7 +268,8 @@ void updateConvergenceStats()
     int i;
     NonConvergeCount++;
     for (i = 0; i < Nobjects[NODE]; i++)
-        stats_updateConvergenceStats(i, Xnode[i].converged);
+        if ( Node[i].type != OUTFALL )
+            stats_updateConvergenceStats(i, Xnode[i].converged);
 }
 
 //=============================================================================
@@ -490,10 +491,18 @@ double getModPumpFlow(int i, double q, double dt)
       case TYPE2_PUMP:
       case TYPE4_PUMP:
       case TYPE3_PUMP:
+      case TYPE5_PUMP:
          newNetInflow = Node[j].inflow - Node[j].outflow - q;
          netFlowVolume = 0.5 * (Node[j].oldNetInflow + newNetInflow ) * dt;
-         y = Node[j].oldDepth + netFlowVolume / Xnode[j].newSurfArea;
-         if ( y <= 0.0 ) return Node[j].inflow;
+         if ( Xnode[j].newSurfArea <= 0.0 )
+         {
+             if ( netFlowVolume <= 0.0 ) return Node[j].inflow;
+         }
+         else
+         {
+             y = Node[j].oldDepth + netFlowVolume / Xnode[j].newSurfArea;
+             if ( y <= 0.0 ) return Node[j].inflow;
+         }
     }
     return q;
 }
@@ -562,12 +571,20 @@ void updateNodeFlows(int i)
         if (conduitLossRate > 0.0)
         {
             // --- outfall nodes do not share evap & seepage losses
-            if (Node[n1].type != OUTFALL && Node[n2].type != OUTFALL)
-                conduitLossRate /= 2.0;
-            if (Node[n1].type != OUTFALL)
-                Node[n1].outflow += conduitLossRate;
-            if (Node[n2].type != OUTFALL)
-                Node[n2].outflow += conduitLossRate;
+            if (Node[n1].type == OUTFALL && Node[n2].type == OUTFALL)
+            {
+                if ( q >= 0.0 ) Node[n1].outflow += conduitLossRate;
+                else Node[n2].outflow += conduitLossRate;
+            }
+            else
+            {
+                if (Node[n1].type != OUTFALL && Node[n2].type != OUTFALL)
+                    conduitLossRate /= 2.0;
+                if (Node[n1].type != OUTFALL)
+                    Node[n1].outflow += conduitLossRate;
+                if (Node[n2].type != OUTFALL)
+                    Node[n2].outflow += conduitLossRate;
+            }
         }
     }
     
@@ -785,9 +802,17 @@ double getFloodedDepth(int i, int canPond, double dV, double yNew,
     }
     else
     {
-        Node[i].newVolume = MAX((Node[i].oldVolume+dV), Node[i].fullVolume);
-        Node[i].overflow = (Node[i].newVolume - 
-            MAX(Node[i].oldVolume, Node[i].fullVolume)) / dt;
+        Node[i].newVolume = MAX((Node[i].oldVolume + dV), 0.0);
+        if ( Node[i].newVolume > Node[i].fullVolume )
+        {
+            Node[i].overflow = (Node[i].newVolume -
+                MAX(Node[i].oldVolume, Node[i].fullVolume)) / dt;
+        }
+        else
+        {
+            Node[i].overflow = 0.0;
+            yNew = MIN(yNew, yMax);
+        }
     }
     if ( Node[i].overflow < FUDGE ) Node[i].overflow = 0.0;
     return yNew;

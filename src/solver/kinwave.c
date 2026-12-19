@@ -101,9 +101,6 @@ int kinwave_execute(int j, double* qinflow, double* qoutflow, double tStep)
     // --- normalize inflow
     qin = (*qinflow) / Conduit[k].barrels / Qfull;
 
-    // --- compute evaporation and infiltration loss rate
-    q3 = link_getLossRate(j, KW, qin*Qfull, tStep) / Qfull;
-
     // --- normalize previous areas
     a1 = Conduit[k].a1 / Afull;
     a2 = Conduit[k].a2 / Afull;
@@ -119,11 +116,16 @@ int kinwave_execute(int j, double* qinflow, double* qoutflow, double tStep)
     {
         qout = 0.0;
         aout = 0.0;
+        Conduit[k].evapLossRate = 0.0;
+        Conduit[k].seepLossRate = 0.0;
     }
 
     // --- otherwise solve finite difference form of continuity eqn.
     else
     {
+        // --- compute evaporation and infiltration loss rate
+        q3 = link_getLossRate(j, KW, qin*Qfull, tStep) / Qfull;
+
         // --- compute constant factors
         dxdt = link_getLength(j) / tStep * Afull / Qfull;
         dq   = q2 - q1;
