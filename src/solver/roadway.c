@@ -116,22 +116,33 @@ double roadway_getInflow(int j,          // link index
     // --- upstream and downstream heads
     hWr = h1 - hRoad;
     ht = h2 - hRoad;
-    if ( hWr > FUDGE )
+    Link[j].dqdh = 0.0;
+    if ( hWr <= FUDGE )
     {
-        // --- get discharge coeff. as function of heads
-        if ( useVariableCd ) cD = getCd(hWr, ht, roadWidth, roadSurf);
-
-        // --- use user-supplied weir length
-        length = Link[j].xsect.wMax;
-
-        // --- weir eqn. for discharge across roadway
-        q = cD * length * pow(hWr, 1.5);
-        dqdh = 1.5 * q / hWr;
+        Link[j].newDepth = 0.0;
+        Link[j].flowClass = DRY;
+        return 0.0;
     }
+    if ( fabs(h1 - h2) <= FUDGE )
+    {
+        Link[j].newDepth = hWr;
+        Link[j].flowClass = SUBCRITICAL;
+        return 0.0;
+    }
+
+    // --- get discharge coeff. as function of heads
+    if ( useVariableCd ) cD = getCd(hWr, ht, roadWidth, roadSurf);
+
+    // --- use user-supplied weir length
+    length = Link[j].xsect.wMax;
+
+    // --- weir eqn. for discharge across roadway
+    q = cD * length * pow(hWr, 1.5);
+    dqdh = 1.5 * q / hWr;
 
     // --- assign output values
     Link[j].dqdh = dqdh;
-    Link[j].newDepth = MAX(h1 - hRoad, 0.0);
+    Link[j].newDepth = hWr;
     Link[j].flowClass = SUBCRITICAL;
     if ( hRoad > h2 )
     {

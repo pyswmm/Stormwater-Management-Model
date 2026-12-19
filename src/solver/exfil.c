@@ -106,24 +106,27 @@ void  exfil_initState(int k)
                 Storage[k].exfil->btmArea = table_lookupEx(aCurve, 0.0);
 
                 // --- find min/max bank depths and max. bank area
-                table_getFirstEntry(aCurve, &d, &a);
-                alast = a;
-                while ( table_getNextEntry(aCurve, &d, &a) )
+                if ( table_getFirstEntry(aCurve, &d, &a) )
                 {
-                    if ( a < alast ) break;
-                    else if ( a > alast )
-                    {
-                        exfil->bankMaxArea = a;
-                        exfil->bankMaxDepth = d;
-                    }
-                    else if ( exfil->bankMaxArea == 0.0 )
-                        exfil->bankMinDepth = d;
-                    else break;
                     alast = a;
+                    while ( table_getNextEntry(aCurve, &d, &a) )
+                    {
+                        if ( a < alast ) break;
+                        else if ( a > alast )
+                        {
+                            exfil->bankMaxArea = a;
+                            exfil->bankMaxDepth = d;
+                        }
+                        else if ( exfil->bankMaxArea == 0.0 )
+                            exfil->bankMinDepth = d;
+                        else break;
+                        alast = a;
+                    }
                 }
 
                 // --- convert from user units to internal units
                 exfil->btmArea /= UCF(LENGTH) * UCF(LENGTH);
+                if ( exfil->btmArea < 0.0 ) exfil->btmArea = 0.0;
                 exfil->bankMaxArea /= UCF(LENGTH) * UCF(LENGTH);
                 exfil->bankMinDepth /= UCF(LENGTH);
                 exfil->bankMaxDepth /= UCF(LENGTH);
@@ -134,20 +137,31 @@ void  exfil_initState(int k)
             case FUNCTIONAL:
                 exfil->btmArea = Storage[k].a0;
                 if ( Storage[k].a2 == 0.0 )
-                    exfil->btmArea +=Storage[k].a1;
+                    exfil->btmArea += Storage[k].a1;
+                exfil->btmArea /= UCF(LENGTH) * UCF(LENGTH);
+                if ( exfil->btmArea < 0.0 ) exfil->btmArea = 0.0;
                 exfil->bankMinDepth = 0.0;
                 exfil->bankMaxDepth = BIG;
                 exfil->bankMaxArea = BIG;
                 break;
 
-            // --- cylindrical, conical & prismatic shapes
+            // --- cylindrical, conical, paraboloid & prismatic shapes
             case CYLINDRICAL:
             case CONICAL:
+            case PARABOLOID:
             case PYRAMIDAL:
-                exfil->btmArea = Storage[k].a0;
+                exfil->btmArea = Storage[k].a0 / (UCF(LENGTH) * UCF(LENGTH));
+                if ( exfil->btmArea < 0.0 ) exfil->btmArea = 0.0;
                 exfil->bankMinDepth = 0.0;
                 exfil->bankMaxDepth = BIG;
                 exfil->bankMaxArea = BIG;
+                break;
+
+            default:
+                exfil->btmArea = 0.0;
+                exfil->bankMinDepth = 0.0;
+                exfil->bankMaxDepth = 0.0;
+                exfil->bankMaxArea = 0.0;
                 break;
         }
     }
@@ -167,6 +181,7 @@ double exfil_getLoss(TExfil* exfil, double tStep, double depth, double area)
 //
 {
     double exfilRate = 0.0;
+    double btmArea = MAX(0.0, exfil->btmArea);
 
     // --- find infiltration through bottom of unit
     if ( exfil->btmExfil->IMDmax == 0.0 )
@@ -175,13 +190,13 @@ double exfil_getLoss(TExfil* exfil, double tStep, double depth, double area)
     }
     else exfilRate = grnampt_getInfil(exfil->btmExfil, tStep, 0.0, depth,
                                       MOD_GREEN_AMPT);
-    exfilRate *= exfil->btmArea;
+    exfilRate *= btmArea;
 
     // --- find infiltration through sloped banks
     if ( depth > exfil->bankMinDepth )
     {
         // --- get area of banks
-        area = MIN(area, exfil->bankMaxArea) - exfil->btmArea;
+        area = MIN(area, exfil->bankMaxArea) - btmArea;
         if ( area > 0.0 )
         {
             // --- if infil. rate not a function of depth
@@ -226,27 +241,40 @@ int  createStorageExfil(int k, double x[])
 //
 {
     TExfil*   exfil;
+    int       created = 0;
 
     // --- create an exfiltration object for the storage node
     exfil = Storage[k].exfil;
     if ( exfil == NULL )
     {
-        exfil = (TExfil *) malloc(sizeof(TExfil));
+        exfil = (TExfil *) calloc(1, sizeof(TExfil));
         if ( exfil == NULL ) return error_setInpError(ERR_MEMORY, "");
-        Storage[k].exfil = exfil;
+        created = 1;
 
         // --- create Green-Ampt infiltration objects for the bottom & banks
-        exfil->btmExfil = NULL;
-        exfil->bankExfil = NULL;
-        exfil->btmExfil = (TGrnAmpt *) malloc(sizeof(TGrnAmpt));
-        if ( exfil->btmExfil == NULL ) return error_setInpError(ERR_MEMORY, "");
-        exfil->bankExfil = (TGrnAmpt *) malloc(sizeof(TGrnAmpt));
-        if ( exfil->bankExfil == NULL ) return error_setInpError(ERR_MEMORY, "");
+        exfil->btmExfil = (TGrnAmpt *) calloc(1, sizeof(TGrnAmpt));
+        exfil->bankExfil = (TGrnAmpt *) calloc(1, sizeof(TGrnAmpt));
+        if ( exfil->btmExfil == NULL || exfil->bankExfil == NULL )
+        {
+            free(exfil->btmExfil);
+            free(exfil->bankExfil);
+            free(exfil);
+            return error_setInpError(ERR_MEMORY, "");
+        }
     }
 
     // --- initialize the Green-Ampt parameters
-    if ( !grnampt_setParams(exfil->btmExfil, x) )
+    if ( !grnampt_setParams(exfil->btmExfil, x) ||
+         !grnampt_setParams(exfil->bankExfil, x) )
+    {
+        if ( created )
+        {
+            free(exfil->btmExfil);
+            free(exfil->bankExfil);
+            free(exfil);
+        }
         return error_setInpError(ERR_NUMBER, "");
-    grnampt_setParams(exfil->bankExfil, x);
+    }
+    Storage[k].exfil = exfil;
     return 0;
 }
