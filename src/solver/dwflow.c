@@ -169,8 +169,9 @@ void  dwflow_findConduitFlow(int j, int steps, double omega, double dt)
          aMid <= FUDGE )
     {
         Conduit[k].a1 = 0.5 * (a1 + a2);
-        Conduit[k].q1 = 0.0;;
+        Conduit[k].q1 = 0.0;
         Conduit[k].q2 = 0.0;
+        Conduit[k].fullState = isClosed ? 0 : link_getFullState(a1, a2, xsect->aFull);
         Link[j].dqdh  = GRAVITY * dt * aMid / length * barrels;
         Link[j].froude = 0.0;
         Link[j].newDepth = MIN(yMid, Link[j].xsect.yFull);
@@ -181,7 +182,8 @@ void  dwflow_findConduitFlow(int j, int steps, double omega, double dt)
 
     // --- compute velocity from last flow estimate
     v = qLast / aMid;
-    if ( fabs(v) > MAXVELOCITY )  v = MAXVELOCITY * SGN(qLast);
+    if ( !isfinite(v) ) v = 0.0;
+    else if ( fabs(v) > MAXVELOCITY ) v = MAXVELOCITY * SGN(qLast);
 
     // --- compute Froude No.
     Link[j].froude = link_getFroude(j, v, yMid);
@@ -211,7 +213,9 @@ void  dwflow_findConduitFlow(int j, int steps, double omega, double dt)
     // --- 1. friction slope term
     if ( xsect->type == FORCE_MAIN && isFull )
          dq1 = dt * forcemain_getFricSlope(j, fabs(v), rMid);
-    else dq1 = dt * Conduit[k].roughFactor / pow(rWtd, 1.33333) * fabs(v);
+    else if ( rWtd > TINY )
+         dq1 = dt * Conduit[k].roughFactor / pow(rWtd, 1.33333) * fabs(v);
+    else dq1 = 0.0;
 
     // --- 2. energy slope term
     dq2 = dt * GRAVITY * aWtd * (h2 - h1) / length;
@@ -665,7 +669,7 @@ double checkNormalFlow(int j, double q, double y1, double y2, double a1,
     if ( !check && (NormalFlowLtd == FROUDE || NormalFlowLtd == BOTH) &&
          !hasOutfall )
     {
-        if ( y1 > FUDGE && y2 > FUDGE )
+        if ( y1 > FUDGE && y2 > FUDGE && a1 > FUDGE )
         {
             f1 = link_getFroude(j, q/a1, y1);
             if ( f1 >= 1.0 ) check = TRUE;

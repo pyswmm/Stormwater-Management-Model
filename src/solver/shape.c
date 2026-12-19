@@ -82,7 +82,7 @@ int computeShapeTables(TShape *shape, TTable *curve)
         return FALSE;
     }
 
-    if (y1 < 0.0 || y1 >= 1.0 || w1 < 0.0) {
+    if (!isfinite(y1) || !isfinite(w1) || y1 < 0.0 || y1 >= 1.0 || w1 < 0.0) {
         return FALSE;
     }
 
@@ -101,11 +101,12 @@ int computeShapeTables(TShape *shape, TTable *curve)
             return FALSE;
         }
 
-        if (y2 < y1 || w2 < 0.0) {
+        if (!isfinite(y2) || !isfinite(w2) || y2 < y1 || w2 < 0.0) {
             return FALSE;
         }
 
         if (y2 > 1.0) {
+            w2 = getWidth(1.0, y1, y2, w1, w2);
             y2 = 1.0;
         }
 
@@ -226,8 +227,9 @@ int normalizeShapeTables(TShape *shape)
     double rFull = shape->rFull;       // hyd. radius when full
     double wMax  = shape->wMax;        // max. width
 
-    // --- check that normalizing factors are non-zero
-    if (aFull == 0.0 || rFull == 0.0 || wMax == 0.0) {
+    // --- check that normalizing factors are finite and positive
+    if (!isfinite(aFull) || !isfinite(rFull) || !isfinite(wMax) ||
+        aFull <= 0.0 || rFull <= 0.0 || wMax <= 0.0) {
         return FALSE;
     }
 
@@ -274,6 +276,9 @@ int getNextInterval(TTable *curve, double y, double yLast, double wLast,
             Ptotal += getPerim(*y2, *w2, yLast, wLast);
             yLast = *y2;
             wLast = *w2;
+        } else if (*y2 == yLast) {
+            Ptotal += fabs(*w2 - wLast);
+            wLast = *w2;
         }
 
         // --- move to the next curve table interval
@@ -284,18 +289,19 @@ int getNextInterval(TTable *curve, double y, double yLast, double wLast,
             return TRUE;
         }
 
-        // --- update curve table's max. width
-        if (*w2 > *wMax) {
-            *wMax = *w2;
-        }
-
         // --- check for valid curve table values
-        if (*y2 < *y1 || *w2 < 0.0) {
+        if (!isfinite(*y2) || !isfinite(*w2) || *y2 < *y1 || *w2 < 0.0) {
             return FALSE;
         }
 
         if (*y2 > 1.0) {
+            *w2 = getWidth(1.0, *y1, *y2, *w1, *w2);
             *y2 = 1.0;
+        }
+
+        // --- update curve table's max. width
+        if (*w2 > *wMax) {
+            *wMax = *w2;
         }
     }
 
