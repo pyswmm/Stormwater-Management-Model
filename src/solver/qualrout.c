@@ -367,7 +367,7 @@ void findLinkQual(int i, double tStep)
 	{
 	    // --- mass balance update
             lossExtQual = c2 - Link[i].extQual[p];
-            lossExtQual = lossExtQual * v1/ tStep;
+            lossExtQual = lossExtQual * v2 / tStep;
             massbal_addReactedMass(p, lossExtQual);
             Link[i].newQual[p] = Link[i].extQual[p];
             Link[i].extPollutFlag[p] = 0;
@@ -406,7 +406,7 @@ void  findSFLinkQual(int i, double qSeep, double fEvap, double tStep)
 
         // --- apply first-order decay over travel time
         c2 = c1;
-        if ( Pollut[p].kDecay > 0.0 )
+        if ( Pollut[p].kDecay != 0.0 )
         {
             c2 = c1 * exp(-Pollut[p].kDecay * tStep);
             c2 = MAX(0.0, c2);

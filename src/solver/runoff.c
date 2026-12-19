@@ -423,7 +423,7 @@ void  runoff_readFromFile(void)
     TGroundwater* gw;                  // ptr. to Groundwater object
 
     // --- make sure not past end of file
-    if ( Nsteps > MaxSteps )
+    if ( Nsteps >= MaxSteps )
     {
          report_writeErrorMsg(ERR_RUNOFF_FILE_END, "");
          return;
@@ -450,7 +450,7 @@ void  runoff_readFromFile(void)
         Subcatch[j].newSnowDepth = SubcatchResults[SUBCATCH_SNOWDEPTH] /
                                    UCF(RAINDEPTH);
         Subcatch[j].evapLoss     = SubcatchResults[SUBCATCH_EVAP] /
-                                   UCF(RAINFALL);
+                                   UCF(EVAPRATE);
         Subcatch[j].infilLoss    = SubcatchResults[SUBCATCH_INFIL] /
                                    UCF(RAINFALL);
         Subcatch[j].newRunoff    = SubcatchResults[SUBCATCH_RUNOFF] /
@@ -459,8 +459,8 @@ void  runoff_readFromFile(void)
         if ( gw )
         {
             gw->newFlow    = SubcatchResults[SUBCATCH_GW_FLOW] / UCF(FLOW);
-            gw->lowerDepth = Aquifer[gw->aquifer].bottomElev -
-                             (SubcatchResults[SUBCATCH_GW_ELEV] / UCF(LENGTH));
+            gw->lowerDepth = (SubcatchResults[SUBCATCH_GW_ELEV] / UCF(LENGTH)) -
+                             gw->bottomElev;
             gw->theta      = SubcatchResults[SUBCATCH_SOIL_MOIST];
         }
 

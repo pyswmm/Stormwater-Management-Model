@@ -215,7 +215,18 @@ void  treatmnt_treat(int j, double q, double v, double tStep)
     TTreatment* treatment;             // pointer to treatment object
 
     // --- set locally shared variables for node j
-    if ( Node[j].treatment == NULL ) return;
+    if ( Node[j].treatment == NULL )
+    {
+        int hasExt = 0;
+        if ( Node[j].extPollutFlag != NULL )
+        {
+            for ( p = 0; p < Nobjects[POLLUT]; p++ )
+            {
+                if ( Node[j].extPollutFlag[p] == 1 ) { hasExt = 1; break; }
+            }
+        }
+        if ( !hasExt ) return;
+    }
     ErrCode = 0;
     J  = j;                            // current node
     Dt = tStep;                        // current time step
@@ -229,17 +240,21 @@ void  treatmnt_treat(int j, double q, double v, double tStep)
     for ( p = 0; p < Nobjects[POLLUT]; p++)
     {
         // --- removal is zero if there is no treatment equation
-        treatment = &Node[j].treatment[p];
-        if ( treatment->equation == NULL ) R[p] = 0.0;
+        if ( Node[j].treatment == NULL ) R[p] = 0.0;
+        else
+        {
+            treatment = &Node[j].treatment[p];
+            if ( treatment->equation == NULL ) R[p] = 0.0;
 
-        // --- no removal for removal-type expression when there is no inflow 
-	    else if ( treatment->treatType == REMOVAL && q <= ZERO ) R[p] = 0.0;
+            // --- no removal for removal-type expression when there is no inflow
+            else if ( treatment->treatType == REMOVAL && q <= ZERO ) R[p] = 0.0;
 
-	// OWA EDIT --- check for external treatment, if so internal pollutant removal is set to zero
-	else if ( Node[j].extPollutFlag[p] == 1) R[p] = 0.0;
+            // OWA EDIT --- check for external treatment, if so internal pollutant removal is set to zero
+            else if ( Node[j].extPollutFlag[p] == 1) R[p] = 0.0;
 
-        // --- otherwise evaluate the treatment expression to find R[p]
-        else getRemoval(p);
+            // --- otherwise evaluate the treatment expression to find R[p]
+            else getRemoval(p);
+        }
     }
 
     // --- check for error condition
@@ -253,11 +268,11 @@ void  treatmnt_treat(int j, double q, double v, double tStep)
     {
         // OWA EDIT - output conc. can still change if using external treatment
         if ( R[p] == 0.0 && Node[j].extPollutFlag[p] != 1) continue;
-        treatment = &Node[j].treatment[p];
+        treatment = (Node[j].treatment != NULL) ? &Node[j].treatment[p] : NULL;
 
         // --- removal-type treatment equations get applied to inflow stream
         // OWA EDIT - ignore internal treatment calcs if using extenal treatment
-        if ( treatment->treatType == REMOVAL && Node[j].extPollutFlag[p] != 1)
+        if ( treatment != NULL && treatment->treatType == REMOVAL && Node[j].extPollutFlag[p] != 1)
         {
             // --- if no pollutant in inflow then cOut is current nodal concen.
             if ( Cin[p] == 0.0 ) cOut = Node[j].newQual[p];
@@ -433,7 +448,7 @@ double  getRemoval(int p)
     // --- case where removal already being computed for another pollutant
     if ( R[p] > 1.0 || ErrCode )
     {
-        ErrCode = 1;
+        ErrCode = ERR_CYCLIC_TREATMENT;
         return 0.0;
     }
 

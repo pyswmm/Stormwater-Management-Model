@@ -281,6 +281,7 @@ void infil_setInfilFactor(int j)
             InfilFactor = Pattern[p].factor[m];
         }
     }
+    if ( InfilFactor < 0.0 ) InfilFactor = 0.0;
 }
 
 //=============================================================================
@@ -396,7 +397,7 @@ double horton_getInfil(THorton *infil, double tstep, double irate, double depth)
     int    iter;
     double fa, fp = 0.0;
     double Fp, F1, t1, tlim, ex, kt;
-    double FF, FF1, r;
+    double FF, FF1, r, arg;
     double f0   = infil->f0 * InfilFactor;
     double fmin = infil->fmin * InfilFactor;
     double Fmax = infil->Fmax;
@@ -460,6 +461,7 @@ double horton_getInfil(THorton *infil, double tstep, double irate, double depth)
                 FF1 = fmin + df * ex;
                 r = FF / FF1;
                 tp = tp - r;
+                if ( tp < 0.0 ) tp = 0.0;
                 if ( fabs(r) <= 0.001 * tstep ) break;
             }
         }
@@ -477,9 +479,10 @@ double horton_getInfil(THorton *infil, double tstep, double irate, double depth)
     // --- case where infil. capacity is regenerating; update tp.
     else if (kr > 0.0)
     {
+        if ( tp < 0.0 ) tp = 0.0;
         r = exp(-kr * tstep);
-        tp = 1.0 - exp(-kd * tp);
-        tp = -log(1.0 - r*tp) / kd;
+        arg = 1.0 - r * (1.0 - exp(-kd * tp));
+        if ( arg > 0.0 ) tp = -log(arg) / kd;
 
         // reduction in cumulative infiltration
         if ( Fmax > 0.0 )
@@ -542,7 +545,7 @@ double modHorton_getInfil(THorton *infil, double tstep, double irate,
 
         // --- new cumulative infiltration minus seepage
         infil->Fe += MAX((f - fmin), 0.0) * tstep;
-        if ( infil->Fmax > 0.0 ) infil->Fe = MAX(infil->Fe, infil->Fmax);
+        if ( infil->Fmax > 0.0 ) infil->Fe = MIN(infil->Fe, infil->Fmax);
     }
 
     // --- reduce cumulative infiltration for dry condition
@@ -645,6 +648,7 @@ double grnampt_getInfil(TGrnAmpt *infil, double tstep, double irate,
 //
 {
     // --- find saturated upper soil zone water volume
+    if ( InfilFactor <= 0.0 ) return 0.0;
     Fumax = infil->IMDmax * infil->Lu * sqrt(InfilFactor);
 
     // --- reduce time until next event
@@ -673,8 +677,8 @@ double grnampt_getUnsatInfil(TGrnAmpt *infil, double tstep, double irate,
 //
 {
     double ia, c1, F2, dF, Fs, kr, ts;
-    double ks = infil->Ks * InfilFactor;
-    double lu = infil->Lu * sqrt(InfilFactor);
+    double ks = infil->Ks * MAX(0.0, InfilFactor);
+    double lu = infil->Lu * sqrt(MAX(0.0, InfilFactor));
 
     // --- get available infiltration rate (rainfall + ponded water)
     ia = irate + depth / tstep;
@@ -684,7 +688,7 @@ double grnampt_getUnsatInfil(TGrnAmpt *infil, double tstep, double irate,
     if ( ia == 0.0 )
     {
         if ( infil->Fu <= 0.0 ) return 0.0;
-        kr = lu / 90000.0 * Evap.recoveryFactor; 
+        kr = lu / 90000.0 * MAX(0.0, Evap.recoveryFactor); 
         dF = kr * Fumax * tstep;
         infil->F -= dF;
         infil->Fu -= dF;
@@ -699,7 +703,7 @@ double grnampt_getUnsatInfil(TGrnAmpt *infil, double tstep, double irate,
         // --- if new wet event begins then reset IMD & F
         if ( infil->T <= 0.0 )
         {
-            infil->IMD = (Fumax - infil->Fu) / lu; 
+            if ( lu > 0.0 ) infil->IMD = (Fumax - infil->Fu) / lu;
             infil->F = 0.0;
         }
         return 0.0;
@@ -714,14 +718,17 @@ double grnampt_getUnsatInfil(TGrnAmpt *infil, double tstep, double irate,
         infil->Fu = MIN(infil->Fu, Fumax);
         if ( modelType == GREEN_AMPT &&  infil->T <= 0.0 )
         {
-            infil->IMD = (Fumax - infil->Fu) / lu;
+            if ( lu > 0.0 ) infil->IMD = (Fumax - infil->Fu) / lu;
             infil->F = 0.0;
         }
         return ia;
     }
 
     // --- rainfall exceeds Ksat; renew time to drain upper zone
-    infil->T = 5400.0 / lu / Evap.recoveryFactor; 
+    if ( lu > 0.0 && Evap.recoveryFactor > 0.0 )
+        infil->T = 5400.0 / lu / Evap.recoveryFactor;
+    else
+        infil->T = BIG; 
 
     // --- find volume needed to saturate surface layer
     Fs = ks * (infil->S + depth) * infil->IMD / (ia - ks);
@@ -779,15 +786,18 @@ double grnampt_getSatInfil(TGrnAmpt *infil, double tstep, double irate,
 //
 {
     double ia, c1, dF, F2;
-    double ks = infil->Ks * InfilFactor;
-    double lu = infil->Lu * sqrt(InfilFactor);
+    double ks = infil->Ks * MAX(0.0, InfilFactor);
+    double lu = infil->Lu * sqrt(MAX(0.0, InfilFactor));
 
     // --- get available infiltration rate (rainfall + ponded water)
     ia = irate + depth / tstep;
     if ( ia < ZERO ) return 0.0;
 
     // --- re-set new event recovery time
-    infil->T = 5400.0 / lu / Evap.recoveryFactor;
+    if ( lu > 0.0 && Evap.recoveryFactor > 0.0 )
+        infil->T = 5400.0 / lu / Evap.recoveryFactor;
+    else
+        infil->T = BIG;
 
     // --- solve G-A equation for new cumulative infiltration volume (F2)
     c1 = (infil->S + depth) * infil->IMD;

@@ -398,14 +398,14 @@ void  gwater_initState(int j)
         gw->theta = gw->upperMoisture;
         if ( gw->theta >= a.porosity )
         {
-            gw->theta = a.porosity - XTOL;
+            gw->theta = MAX(a.porosity - XTOL, a.wiltingPoint);
         }
 
         // ... initial depth of lower (saturated) zone
         gw->lowerDepth = gw->waterTableElev - gw->bottomElev;
         if ( gw->lowerDepth >= gw->surfElev - gw->bottomElev )
         {
-            gw->lowerDepth = gw->surfElev - gw->bottomElev - XTOL;
+            gw->lowerDepth = MAX(gw->surfElev - gw->bottomElev - XTOL, 0.0);
         }
 
         // ... initial lateral groundwater outflow
@@ -414,9 +414,14 @@ void  gwater_initState(int j)
         gw->evapLoss = 0.0;
 
         // ... initial available infiltration volume into upper zone
-        gw->maxInfilVol = (gw->surfElev - gw->waterTableElev) *
-                          (a.porosity - gw->theta) /
-                          subcatch_getFracPerv(j);
+        {
+            double fracPerv = subcatch_getFracPerv(j);
+            if ( fracPerv > 0.0 )
+                gw->maxInfilVol = (gw->surfElev - gw->waterTableElev) *
+                                  (a.porosity - gw->theta) / fracPerv;
+            else
+                gw->maxInfilVol = 0.0;
+        }
     }
 }
 
@@ -559,7 +564,8 @@ void gwater_getGroundwater(int j, double evap, double infil, double tStep)
     MaxGWFlowNeg = (TotalDepth - x[LOWERDEPTH]) * (A.porosity - x[THETA])
                    / tStep;
     nodeFlow = (Node[n].inflow + Node[n].newVolume/tStep) / Area;
-    MaxGWFlowNeg = -MIN(MaxGWFlowNeg, nodeFlow);
+    nodeFlow = MAX(0.0, nodeFlow);
+    MaxGWFlowNeg = -MIN(MAX(0.0, MaxGWFlowNeg), nodeFlow);
     
     // --- integrate eqns. for d(Theta)/dt and d(LowerDepth)/dt
     //     NOTE: ODE solver must have been initialized previously
@@ -569,13 +575,13 @@ void gwater_getGroundwater(int j, double evap, double infil, double tStep)
     x[THETA] = MAX(x[THETA], A.wiltingPoint);
     if ( x[THETA] >= A.porosity )
     {
-        x[THETA] = A.porosity - XTOL;
-        x[LOWERDEPTH] = TotalDepth - XTOL;
+        x[THETA] = MAX(A.porosity - XTOL, A.wiltingPoint);
+        x[LOWERDEPTH] = MAX(TotalDepth - XTOL, 0.0);
     }
     x[LOWERDEPTH] = MAX(x[LOWERDEPTH],  0.0);
     if ( x[LOWERDEPTH] >= TotalDepth )
     {
-        x[LOWERDEPTH] = TotalDepth - XTOL;
+        x[LOWERDEPTH] = MAX(TotalDepth - XTOL, 0.0);
     }
 
     // --- save new values of state values
@@ -660,6 +666,7 @@ void  getFluxes(double theta, double lowerDepth)
                     UCF(RAINFALL);
     else
         LowerLoss = A.lowerLossCoeff * lowerDepth / TotalDepth;
+    LowerLoss = MAX(0.0, LowerLoss);
     LowerLoss = MIN(LowerLoss, lowerDepth/Tstep);
 
     // --- find GW flow rate from lower zone to drainage system node

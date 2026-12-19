@@ -230,19 +230,34 @@ void snow_validateSnowmelt(int j)
     for ( k = SNOW_PLOWABLE; k <= SNOW_PERV; k++ )
     {
         // --- check melt coeffs.
-        if ( Snowmelt[j].dhmin[k] > Snowmelt[j].dhmax[k] ) err = TRUE; 
+        if ( Snowmelt[j].dhmin[k] < 0.0 ||
+             Snowmelt[j].dhmax[k] < 0.0 ||
+             Snowmelt[j].dhmin[k] > Snowmelt[j].dhmax[k] ) err = TRUE;
 
         // --- check free water fraction
         if ( Snowmelt[j].fwfrac[k] < 0.0 ||
              Snowmelt[j].fwfrac[k] > 1.0) err = TRUE;
+
+        // --- check initial depths and areal depletion depth
+        if ( Snowmelt[j].wsnow[k] < 0.0 ||
+             Snowmelt[j].fwnow[k] < 0.0 ||
+             Snowmelt[j].si[k] < 0.0 ) err = TRUE;
     }
 
-    // --- check fraction of imperv. area plowable
+    // --- check fraction of imperv. area plowable and plowing depth
     if ( Snowmelt[j].snn < 0.0 || Snowmelt[j].snn > 1.0 ) err = TRUE;
+    if ( Snowmelt[j].weplow < 0.0 ) err = TRUE;
 
-    // --- check that removal fractions sum <= 1.0
-    for ( k=0; k<5; k++ ) sum += Snowmelt[j].sfrac[k];
+    // --- check that removal fractions are non-negative and sum <= 1.0
+    for ( k=0; k<5; k++ )
+    {
+        if ( Snowmelt[j].sfrac[k] < 0.0 ) err = TRUE;
+        sum += Snowmelt[j].sfrac[k];
+    }
     if ( sum > 1.01 ) err = TRUE;
+    if ( Snowmelt[j].sfrac[4] > 0.0 &&
+         (Snowmelt[j].toSubcatch < 0 ||
+          Snowmelt[j].toSubcatch >= Nobjects[SUBCATCH]) ) err = TRUE;
     if ( err ) report_writeErrorMsg(ERR_SNOWPACK_PARAMS, Snowmelt[j].ID);
 }
 
@@ -302,8 +317,8 @@ void setMeltParams(int j, int k, double x[])
     if ( k >= SNOW_PLOWABLE && k <= SNOW_PERV )
     {
         // --- min/max melt coeffs.
-        Snowmelt[j].dhmin[k]     = x[0] * UCF(TEMPERATURE) / UCF(RAINFALL);
-        Snowmelt[j].dhmax[k]     = x[1] * UCF(TEMPERATURE) / UCF(RAINFALL); 
+        Snowmelt[j].dhmin[k]     = x[0] / (UCF(TEMPERATURE) * UCF(RAINFALL));
+        Snowmelt[j].dhmax[k]     = x[1] / (UCF(TEMPERATURE) * UCF(RAINFALL)); 
 
         // --- base melt temp (deg F)
         Snowmelt[j].tbase[k]     = x[2];
@@ -432,17 +447,23 @@ void snow_plowSnow(int j, double tStep)
             if ( Snowmelt[k].sfrac[4] > 0.0 )
             {
                 m = Snowmelt[k].toSubcatch;
-                if ( Subcatch[m].snowpack )
+                if ( m >= 0 && m < Nobjects[SUBCATCH] && Subcatch[m].snowpack )
                 {
                     f = Subcatch[m].snowpack->fArea[SNOW_PERV];
                 } 
                 else f = 0.0; 
                 if ( f > 0.0 )
                 {
-                    f = snowpack->fArea[SNOW_PLOWABLE] / f;
-                    Subcatch[m].snowpack->wsnow[SNOW_PERV] +=
-                        Snowmelt[k].sfrac[4] * exc * f;
-                    sfracTotal += Snowmelt[k].sfrac[4];
+                    double srcArea = Subcatch[j].area - Subcatch[j].lidArea;
+                    double dstArea = Subcatch[m].area - Subcatch[m].lidArea;
+                    if ( srcArea > 0.0 && dstArea > 0.0 )
+                    {
+                        f = (snowpack->fArea[SNOW_PLOWABLE] * srcArea) /
+                            (f * dstArea);
+                        Subcatch[m].snowpack->wsnow[SNOW_PERV] +=
+                            Snowmelt[k].sfrac[4] * exc * f;
+                        sfracTotal += Snowmelt[k].sfrac[4];
+                    }
                 }
             }
 
