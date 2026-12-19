@@ -584,7 +584,11 @@ void inlet_findCapturedFlows(double tStep)
         InletFlow[j] += inlet->flowCapture;
 
         // --- capture node's overflow becomes inlet's backflow
-        inlet->backflow = Node[m].overflow * inlet->backflowRatio;
+        //     (unless water is ponding at the capture node)
+        if (Node[m].newVolume <= Node[m].fullVolume)
+            inlet->backflow = Node[m].overflow * inlet->backflowRatio;
+        else
+            inlet->backflow = 0.0;
         if (fabs(inlet->backflow) < FUDGE) inlet->backflow = 0.0;
     }
 
@@ -697,7 +701,7 @@ void inlet_adjustQualOutflows()
         {
             // --- node also has an overflow (e.g., it's a surcharged sewer node)
             q = Node[j].overflow;
-            if (q > 0.0)
+            if (q > 0.0 && Node[j].newVolume <= Node[j].fullVolume)
             {
                 // --- remove overflow from system flooding total since it does
                 //     not leave the system (it is sent to inlet's bypass node)
@@ -717,14 +721,26 @@ void inlet_adjustQualOutflows()
     // --- for WQ analysis, examine each inlet's bypass node
     if (!IgnoreQuality && Nobjects[POLLUT] > 0)
     {
+        if (UsesInlets && RouteModel != DW)
+            for (j = 0; j < Nobjects[NODE]; j++)
+                InletFlow[j] = MAX(0.0, -Node[j].newLatFlow);
+
         for (inlet = FirstInlet; inlet != NULL; inlet = inlet->nextInlet)
         {
             j = Link[inlet->linkIndex].node2;
 
             // --- inlet has net positive flow capture leading to
-           //      node having a net negative lateral inflow
+            //     node having a net negative lateral inflow
             q = inlet->flowCapture - inlet->backflow;
             if (q > 0.0 && Node[j].newLatFlow < 0.0)
+            {
+                // --- under non-DW routing, limit removal to the node's
+                //     remaining negative lateral flow recorded by removeSystemOutflows
+                if (RouteModel != DW)
+                {
+                    q = MIN(q, InletFlow[j]);
+                    InletFlow[j] -= q;
+                }
 
                 // --- remove the pollutant mass in the captured flow from
                 //     the system totals since it does not leave the system
@@ -734,6 +750,7 @@ void inlet_adjustQualOutflows()
                     w = q * Node[j].newQual[p];
                     StepQualTotals[p].outflow -= w;
                 }
+            }
         }
     }
 }
@@ -1225,6 +1242,8 @@ double getEo(double Sr, double Ts, double w)
 //
 {
     double x;
+    if (w <= 0.0) return 0.0;
+    if (Ts <= 0.0) return 1.0;
     x = Sr / (Ts / w);
     x = pow((1.0 + x), 2.67) - 1.0;
     x = 1.0 + Sr / x;
@@ -1385,6 +1404,7 @@ double getGrateInletCapture(int i, double Q)
         Y = xsect_getYofA(xsect, A);
         T = xsect_getWofY(xsect, Y);
         Eo = Beta * pow(Y*Wg, 1.67) / pow(Wg + 2*Y, 0.67) / Q;
+        Eo = MIN(Eo, 1.0);
         if (Wg > 0.99*xsect->yBot && xsect->type == TRAPEZOIDAL && xsect->sBot > 0.0)
         {
             Wg = xsect->yBot;
@@ -1462,8 +1482,12 @@ double getCurbInletCapture(double Q, double L)
     // --- for depressed gutter section
     if (a > 0.0)
     {
-        Sr = Sw / Sx;
-        Eo = getEo(Sr, T-W, W);
+        if (T <= W) Eo = 1.0;
+        else
+        {
+            Sr = Sw / Sx;
+            Eo = getEo(Sr, T-W, W);
+        }
         Se = Sx + (a/W) * Eo;                              //HEC-22 Eq(4-24)
     }
 
@@ -1553,12 +1577,12 @@ double getOnSagCapturedFlow(TInlet* inlet, double q, double d)
     double qCaptured = 0.0, qMax = BIG;
 
     if (inlet->numInlets == 0) return 0.0;
-    totalInlets = Nsides * inlet->numInlets;
     linkIndex = inlet->linkIndex;
     designIndex = inlet->designIndex;
 
     // --- store conduit geometry in shared variables
     getConduitGeometry(inlet);
+    totalInlets = Nsides * inlet->numInlets;
 
     // --- set flow limit per inlet
     if (inlet->flowLimit > 0.0)
@@ -1688,7 +1712,7 @@ void findOnSagCurbFlows(int i, double d, double L, double *Qw, double *Qo)
     if (L <= 0.0) return;
     if (InletDesigns[i].type == DROP_CURB_INLET) L = L * 4.0;
     dorif = 1.4 * h;
-    if (d > dorif)
+    if (d >= dorif)
     {
         *Qo = getCurbOrificeFlow(d, h, L, throatAngle);
         return;
@@ -1919,8 +1943,12 @@ double getCustomCapturedFlow(TInlet* inlet, double q, double d)
         // --- curve is captured flow v. downstream node depth
         else if (Curve[c].curveType == RATING_CURVE)
         {
-            qCaptured = inlet->numInlets * inlet->clogFactor *
+            qIncrement = inlet->clogFactor *
                 table_lookupEx(&Curve[c], d * UCF(LENGTH)) / UCF(FLOW);
+            qIncrement = MIN(qIncrement, qMax);
+            qCaptured = inlet->numInlets * qIncrement;
+            if (getInletPlacement(inlet, Link[inlet->linkIndex].node2) == ON_GRADE)
+                qCaptured = MIN(qCaptured, qApproach);
         }
         qCaptured *= sides;
     }

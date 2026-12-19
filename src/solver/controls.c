@@ -874,7 +874,7 @@ int getPremiseValue(char* token, int attrib, double* value)
         {
             *value = datetime_dayOfYear(*value);
         }
-        else if ( !getDouble(token, value) || *value < 1 || *value > 365 )
+        else if ( !getDouble(token, value) || *value < 1 || *value > 366 )
             return error_setInpError(ERR_DATETIME, token);
         break;
        
@@ -908,7 +908,7 @@ int  addAction(int r, char* tok[], int nToks)
 
     // --- check for valid object type
     obj = findmatch(tok[1], ObjectWords);
-    if ( obj != r_LINK && obj != r_CONDUIT && obj != r_PUMP && 
+    if ( obj != r_CONDUIT && obj != r_PUMP && 
          obj != r_ORIFICE && obj != r_WEIR && obj != r_OUTLET )
         return error_setInpError(ERR_KEYWORD, tok[1]);
 
@@ -968,6 +968,8 @@ int  addAction(int r, char* tok[], int nToks)
             err = setActionSetting(tok, nToks, &curve, &tseries,
                                    &attrib, values);
             if ( err > 0 ) return err;
+            if ( attrib == r_SETTING && values[0] < 0.0 )
+                return error_setInpError(ERR_NUMBER, tok[5]);
         }
         else return error_setInpError(ERR_KEYWORD, tok[3]);
     }
