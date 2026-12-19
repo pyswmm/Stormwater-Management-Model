@@ -55,6 +55,7 @@ int  stats_getOutfallStat(int index, TOutfallStats **outfallStats);
 int  stats_getLinkStat(int index, TLinkStats **linkStats);
 int  stats_getPumpStat(int index, TPumpStats **pumpStats);
 int  stats_getSubcatchStat(int index, TSubcatchStats **subcatchStats);
+extern TNodeStats* NodeStats;
 
 
 // Utilty Function Declarations
@@ -171,13 +172,25 @@ EXPORT_TOOLKIT int swmm_getAPIError(int errorCode, char **errorMsg)
 EXPORT_TOOLKIT int swmm_project_findObject(SM_ObjectType type, char *id, int *index)
 {
     int error_code = 0;
+    int idx;
 
-    int idx = project_findObject(type, id);
+    if (swmm_IsOpenFlag() == FALSE)
+    {
+        if (index != NULL) *index = -1;
+        return ERR_TKAPI_INPUTNOTOPEN;
+    }
+    if ((int)type < 0 || (int)type >= MAX_OBJ_TYPES)
+    {
+        if (index != NULL) *index = -1;
+        return ERR_TKAPI_OUTBOUNDS;
+    }
+
+    idx = project_findObject(type, id);
 
     if (idx == -1) {
-        index = NULL;
+        if (index != NULL) *index = -1;
         error_code = ERR_TKAPI_OBJECT_INDEX;
-    } else
+    } else if (index != NULL)
         *index = idx;
 
     return error_code;
@@ -248,9 +261,19 @@ EXPORT_TOOLKIT int swmm_setSimulationDateTime(SM_TimePropety type, int year, int
     {
         error_code = ERR_TKAPI_SIM_RUNNING;
     }
+    else if (hour < 0 || hour > 24 || minute < 0 || minute > 59 ||
+             second < 0 || second > 59 ||
+             (hour == 24 && (minute > 0 || second > 0)))
+    {
+        error_code = ERR_TKAPI_OUTBOUNDS;
+    }
     else
     {
         theDate = datetime_encodeDate(year, month, day);
+        if (theDate == NO_DATE)
+        {
+            return ERR_TKAPI_OUTBOUNDS;
+        }
         theTime = datetime_encodeTime(hour, minute, second);
 
         switch(type)
@@ -260,7 +283,8 @@ EXPORT_TOOLKIT int swmm_setSimulationDateTime(SM_TimePropety type, int year, int
                 StartDate = theDate;
                 StartTime = theTime;
                 StartDateTime = StartDate + StartTime;
-                TotalDuration = floor((EndDateTime - StartDateTime) * SECperDAY);
+                TotalDuration = floor((EndDateTime - StartDateTime) * SECperDAY + 0.5);
+                if (TotalDuration < 0.0) TotalDuration = 0.0;
                 // --- convert total duration to milliseconds
                 TotalDuration *= 1000.0;
                 break;
@@ -269,7 +293,8 @@ EXPORT_TOOLKIT int swmm_setSimulationDateTime(SM_TimePropety type, int year, int
                 EndDate = theDate;
                 EndTime = theTime;
                 EndDateTime = EndDate + EndTime;
-                TotalDuration = floor((EndDateTime - StartDateTime) * SECperDAY);
+                TotalDuration = floor((EndDateTime - StartDateTime) * SECperDAY + 0.5);
+                if (TotalDuration < 0.0) TotalDuration = 0.0;
                 // --- convert total duration to milliseconds
                 TotalDuration *= 1000.0;
                 break;
@@ -500,7 +525,7 @@ EXPORT_TOOLKIT int swmm_hotstart(SM_HotStart type, const char *hsfile)
             case SM_HOTSTART_USE:
             {
                 // Fhotstart1 is the file to to be read
-                char fl_name[MAXFNAME];
+                char fl_name[MAXFNAME + 1];
                 sstrncpy(fl_name, hsfile, MAXFNAME);
                 Fhotstart1.mode = USE_FILE;
                 sstrncpy(Fhotstart1.name, fl_name, MAXFNAME);
@@ -521,16 +546,16 @@ EXPORT_TOOLKIT int swmm_hotstart(SM_HotStart type, const char *hsfile)
                 if (hotstart_open())
                 {
                     hotstart_close();
-                    // Replacing INP set HSFs
-                    Fhotstart2 = tmpHotstart2;
-                    Fhotstart1 = tmpHotstart1;
-                    Fhotstart1.mode = _fl1_info;
-                    Fhotstart2.mode = _fl2_info;
                 }
                 else
                 {
                     error_code = ERR_HOTSTART_FILE_OPEN;
                 }
+                // Replacing INP set HSFs
+                Fhotstart2 = tmpHotstart2;
+                Fhotstart1 = tmpHotstart1;
+                Fhotstart1.mode = _fl1_info;
+                Fhotstart2.mode = _fl2_info;
                 break;
             }
             default: error_code = ERR_TKAPI_OUTBOUNDS; break;
@@ -548,7 +573,7 @@ EXPORT_TOOLKIT int  swmm_countObjects(SM_ObjectType type, int *count)
 {
     int error_code = 0;
     *count = 0;
-    if(type >= MAX_OBJ_TYPES)
+    if((int)type < 0 || (int)type >= MAX_OBJ_TYPES)
     {
         error_code = ERR_TKAPI_OUTBOUNDS;
     }
@@ -570,10 +595,15 @@ EXPORT_TOOLKIT int swmm_getObjectIndex(SM_ObjectType type, char *id, int *index)
     int error_code = 0;
 
     // Check if Open
-    if(swmm_IsOpenFlag() == TRUE)
-        *index = project_findObject(type, id);
-    else
+    if(swmm_IsOpenFlag() == FALSE)
         error_code = ERR_TKAPI_INPUTNOTOPEN;
+    else if ((int)type < 0 || (int)type >= MAX_OBJ_TYPES)
+    {
+        if (index != NULL) *index = -1;
+        error_code = ERR_TKAPI_OUTBOUNDS;
+    }
+    else
+        *index = project_findObject(type, id);
 
     return error_code;
 }
@@ -593,6 +623,11 @@ EXPORT_TOOLKIT int swmm_getObjectId(SM_ObjectType type, int index, char **id)
     if(swmm_IsOpenFlag() == FALSE)
     {
         error_code = ERR_TKAPI_INPUTNOTOPEN;
+    }
+    // Check if object type is within bounds
+    else if ((int)type < 0 || (int)type >= MAX_OBJ_TYPES)
+    {
+        error_code = ERR_TKAPI_OUTBOUNDS;
     }
     // Check if object index is within bounds
     else if (index < 0 || index >= Nobjects[type])
@@ -1564,6 +1599,8 @@ EXPORT_TOOLKIT int swmm_getLidCParam(int lidControlIndex, SM_LidLayer layerIndex
     else
     {
         lidProc = lid_getLidProc(lidControlIndex);
+        if (lidProc == NULL)
+            return ERR_TKAPI_UNDEFINED_LID;
 
         switch(layerIndex)
         {
@@ -1625,7 +1662,8 @@ EXPORT_TOOLKIT int swmm_getLidCParam(int lidControlIndex, SM_LidLayer layerIndex
                 case SM_KSAT:
                     *value = lidProc->storage.kSat * UCF(RAINFALL); break;
                 case SM_CLOGFACTOR:
-                    if (lidProc->storage.thickness > 0.0)
+                    if (lidProc->storage.thickness > 0.0 &&
+                        lidProc->storage.voidFrac > 0.0)
                     {
                         *value = lidProc->storage.clogFactor /
                                 (lidProc->storage.thickness *
@@ -1633,7 +1671,7 @@ EXPORT_TOOLKIT int swmm_getLidCParam(int lidControlIndex, SM_LidLayer layerIndex
                     }
                     else
                     {
-                        *value = lidProc->pavement.clogFactor;
+                        *value = lidProc->storage.clogFactor;
                     }
                     break;
                 default:
@@ -1660,7 +1698,9 @@ EXPORT_TOOLKIT int swmm_getLidCParam(int lidControlIndex, SM_LidLayer layerIndex
             case SM_KSAT:
                 *value = lidProc->pavement.kSat * UCF(RAINFALL); break;
             case SM_CLOGFACTOR:
-                if(lidProc->pavement.thickness > 0.0)
+                if(lidProc->pavement.thickness > 0.0 &&
+                   lidProc->pavement.voidFrac > 0.0 &&
+                   lidProc->pavement.impervFrac < 1.0)
                 {
                     *value = lidProc->pavement.clogFactor /
                             (lidProc->pavement.thickness *
@@ -1747,6 +1787,8 @@ EXPORT_TOOLKIT int swmm_setLidCParam(int lidControlIndex, SM_LidLayer layerIndex
     else if (swmm_IsStartedFlag() == TRUE)
     {
         lidProc = lid_getLidProc(lidControlIndex);
+        if (lidProc == NULL)
+            return ERR_TKAPI_UNDEFINED_LID;
 
         switch (layerIndex)
         {
@@ -1872,6 +1914,8 @@ EXPORT_TOOLKIT int swmm_setLidCParam(int lidControlIndex, SM_LidLayer layerIndex
     else if(swmm_IsStartedFlag() == FALSE)
     {
         lidProc = lid_getLidProc(lidControlIndex);
+        if (lidProc == NULL)
+            return ERR_TKAPI_UNDEFINED_LID;
 
         switch(layerIndex)
         {
@@ -1931,6 +1975,11 @@ EXPORT_TOOLKIT int swmm_setLidCParam(int lidControlIndex, SM_LidLayer layerIndex
                         }
                         break;
                     case SM_VOIDFRAC:
+                        if (value < 0.0)
+                        {
+                            error_code = ERR_TKAPI_OUTBOUNDS;
+                            break;
+                        }
                         if (lidProc->storage.voidFrac > 0)
                         {
                             lidProc->storage.clogFactor /= lidProc->storage.voidFrac;
@@ -1970,6 +2019,11 @@ EXPORT_TOOLKIT int swmm_setLidCParam(int lidControlIndex, SM_LidLayer layerIndex
                         }
                         break;
                     case SM_VOIDFRAC:
+                        if (value < 0.0)
+                        {
+                            error_code = ERR_TKAPI_OUTBOUNDS;
+                            break;
+                        }
                         if (lidProc->pavement.voidFrac > 0)
                         {
                             lidProc->pavement.clogFactor /= lidProc->pavement.voidFrac;
@@ -1982,7 +2036,8 @@ EXPORT_TOOLKIT int swmm_setLidCParam(int lidControlIndex, SM_LidLayer layerIndex
                         }
                         break;
                     case SM_IMPERVFRAC:
-                        if (lidProc->pavement.impervFrac > 0)
+                        if (lidProc->pavement.impervFrac > 0 &&
+                            lidProc->pavement.impervFrac < 1.0)
                         {
                             lidProc->pavement.clogFactor /= (1 - lidProc->pavement.impervFrac);
                             lidProc->pavement.impervFrac = value;
@@ -2144,8 +2199,10 @@ EXPORT_TOOLKIT int swmm_getNodeResult(int index, SM_NodeResult type, double *res
                             + Node[index].invertElev) * UCF(LENGTH); break;
             case SM_LATINFLOW:
                 *result = Node[index].newLatFlow * UCF(FLOW); break;
-	        case SM_HRT:
-		        *result = Storage[Node[index].subIndex].hrt; break;
+            case SM_HRT:
+                if (Node[index].type != STORAGE) error_code = ERR_TKAPI_WRONG_TYPE;
+                else *result = Storage[Node[index].subIndex].hrt;
+                break;
             default: error_code = ERR_TKAPI_OUTBOUNDS; break;
         }
     }
@@ -2173,6 +2230,10 @@ EXPORT_TOOLKIT int swmm_getNodePollut(int index, SM_NodePollut type, double **po
     else if (index < 0 || index >= Nobjects[NODE])
     {
         error_code = ERR_TKAPI_OBJECT_INDEX;
+    }
+    else if (type != SM_NODEQUAL && type != SM_NODECIN && type != SM_NODEREACTORC)
+    {
+        error_code = ERR_TKAPI_OUTBOUNDS;
     }
     else if (MEMCHECK(result = newDoubleArray(Nobjects[POLLUT])))
     {
@@ -2236,25 +2297,22 @@ EXPORT_TOOLKIT int swmm_setNodePollut(int index, SM_NodePollut type, int polluta
 	{
 	    error_code = ERR_TKAPI_OBJECT_INDEX;
 	}
+	else if (pollutant_index < 0 || pollutant_index >= Nobjects[POLLUT])
+	{
+	    error_code = ERR_TKAPI_POLLUT_INDEX;
+	}
 	else
 	{
-		if (ExtPollutFlag == 0)
-		{
-			ExtPollutFlag = 1;
-		}
-		if (pollutant_index <= Nobjects[POLLUT])
-		{
-            switch(type)
+        switch(type)
+        {
+            case SM_NODEQUAL:
             {
-                case SM_NODEQUAL:
-                {
-                    Node[index].extQual[pollutant_index] = pollutant_value;
-	    		    Node[index].extPollutFlag[pollutant_index] = 1;
-                } break;
-                default: error_code = ERR_TKAPI_OUTBOUNDS; break;
-            }
-			
-		}
+                ExtPollutFlag = 1;
+                Node[index].extQual[pollutant_index] = pollutant_value;
+                Node[index].extPollutFlag[pollutant_index] = 1;
+            } break;
+            default: error_code = ERR_TKAPI_OUTBOUNDS; break;
+        }
 	}
 	return error_code;
 }
@@ -2329,6 +2387,10 @@ EXPORT_TOOLKIT int swmm_getLinkPollut(int index, SM_LinkPollut type, double **po
     {
         error_code = ERR_TKAPI_OBJECT_INDEX;
     }
+    else if (type != SM_LINKQUAL && type != SM_TOTALLOAD && type != SM_LINKREACTORC)
+    {
+        error_code = ERR_TKAPI_OUTBOUNDS;
+    }
     else if (MEMCHECK(result = newDoubleArray(Nobjects[POLLUT])))
     {
         error_code = ERR_MEMORY;
@@ -2396,23 +2458,21 @@ EXPORT_TOOLKIT int swmm_setLinkPollut(int index, SM_LinkPollut type, int polluta
 	{
 	    error_code = ERR_TKAPI_OBJECT_INDEX;
 	}
+	else if (pollutant_index < 0 || pollutant_index >= Nobjects[POLLUT])
+	{
+	    error_code = ERR_TKAPI_POLLUT_INDEX;
+	}
 	else
 	{
-		if (ExtPollutFlag == 0)
+		switch(type)
 		{
-			ExtPollutFlag = 1;
-		}
-		if (pollutant_index <= Nobjects[POLLUT])
-		{
-			switch(type)
-			{
-				case SM_LINKQUAL:
-					{
-						Link[index].extQual[pollutant_index] = pollutant_value;
-						Link[index].extPollutFlag[pollutant_index] = 1;
-					} break;
-				default: error_code = ERR_TKAPI_OUTBOUNDS; break;
-			}
+			case SM_LINKQUAL:
+				{
+					ExtPollutFlag = 1;
+					Link[index].extQual[pollutant_index] = pollutant_value;
+					Link[index].extPollutFlag[pollutant_index] = 1;
+				} break;
+			default: error_code = ERR_TKAPI_OUTBOUNDS; break;
 		}
 	}
 	return error_code;
@@ -2452,7 +2512,13 @@ EXPORT_TOOLKIT int swmm_getSubcatchResult(int index, SM_SubcResult type, double*
             case SM_SUBCRUNON:
                 *result = Subcatch[index].runon * UCF(FLOW); break;
             case SM_SUBCRUNOFF:
-                *result = Subcatch[index].newRunoff * UCF(FLOW); break;
+                *result = Subcatch[index].newRunoff;
+                if (Subcatch[index].lidArea > 0.0)
+                {
+                    *result += lid_getDrainFlow(index, CURRENT);
+                }
+                *result *= UCF(FLOW);
+                break;
             case SM_SUBCSNOW:
                 *result = Subcatch[index].newSnowDepth * UCF(RAINDEPTH); break;
             default: error_code = ERR_TKAPI_OUTBOUNDS; break;
@@ -2484,6 +2550,10 @@ EXPORT_TOOLKIT int swmm_getSubcatchPollut(int index, SM_SubcPollut type, double 
     {
         error_code = ERR_TKAPI_OBJECT_INDEX;
     }
+    else if (type != SM_BUILDUP && type != SM_CPONDED && type != SM_SUBCQUAL && type != SM_SUBCTOTALLOAD)
+    {
+        error_code = ERR_TKAPI_OUTBOUNDS;
+    }
     else if (MEMCHECK(result = newDoubleArray(Nobjects[POLLUT])))
     {
         error_code = ERR_MEMORY;
@@ -2498,8 +2568,9 @@ EXPORT_TOOLKIT int swmm_getSubcatchPollut(int index, SM_SubcPollut type, double 
                 a = Subcatch[index].area;
                 for (p = 0; p < Nobjects[POLLUT]; p++)
                 {
-                    result[p] = Subcatch[index].surfaceBuildup[p] /
-                        (a * UCF(LANDAREA));
+                    result[p] = (a > 0.0) ?
+                        Subcatch[index].surfaceBuildup[p] / (a * UCF(LANDAREA)) :
+                        0.0;
                 } 
                 *pollutArray = result;
                 *length = Nobjects[POLLUT];
@@ -2604,7 +2675,7 @@ EXPORT_TOOLKIT int swmm_getNodeStats(int index, SM_NodeStats *nodeStats)
     else if (index < 0 || index >= Nobjects[NODE])
         error_code = ERR_TKAPI_OBJECT_INDEX;
 
-    else if (nodeStats == NULL)
+    else if (nodeStats == NULL || NodeStats == NULL)
         error_code = ERR_TKAPI_MEMORY;
 
     else
@@ -2629,6 +2700,13 @@ EXPORT_TOOLKIT int swmm_getNodeTotalInflow(int index, double* value)
 	// Check if Simulation is Running
     else if (swmm_IsStartedFlag() == FALSE)
         error_code = ERR_TKAPI_SIM_NRUNNING;
+
+    // Check if object index is within bounds
+    else if (index < 0 || index >= Nobjects[NODE])
+        error_code = ERR_TKAPI_OBJECT_INDEX;
+
+    else if (value == NULL)
+        error_code = ERR_TKAPI_MEMORY;
 
     else
         massbal_getNodeTotalInflow(index, value);
@@ -2877,9 +2955,9 @@ EXPORT_TOOLKIT int swmm_getLidUFluxRates(int index, int lidIndex, SM_LidLayer la
                 case SM_SURFACE:
                     *result = lidUnit->oldFluxRates[SM_SURFACE] * UCF(LENGTH); break;
                 case SM_SOIL:
-                    *result = lidUnit->oldFluxRates[SM_SOIL] * UCF(LENGTH); break;
-                case SM_STORAGE:
-                    *result = lidUnit->oldFluxRates[SM_STORAGE] * UCF(LENGTH); break;
+                    *result = lidUnit->oldFluxRates[SM_SOIL]; break;
+                case SM_STOR:
+                    *result = lidUnit->oldFluxRates[SM_STOR] * UCF(LENGTH); break;
                 case SM_PAVE:
                     *result = lidUnit->oldFluxRates[SM_PAVE] * UCF(LENGTH); break;
                 default:
