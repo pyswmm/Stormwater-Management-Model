@@ -392,7 +392,7 @@ int  addObject(int objType, char* id)
 
             // --- check for a conduit shape curve
             id = strtok(NULL, SEPSTR);
-            if ( findmatch(id, CurveTypeWords) == SHAPE_CURVE )
+            if ( id && findmatch(id, CurveTypeWords) == SHAPE_CURVE )
                 Nobjects[SHAPE]++;
         }
         break;
@@ -706,7 +706,7 @@ int readTitle(char* line)
         {
             // --- strip line feed character from input line
             n = (int)strlen(line);
-            if (line[n-1] == 10) line[n-1] = ' ';
+            if (n > 0 && line[n-1] == 10) line[n-1] = ' ';
 
             // --- copy input line into Title entry
             sstrncpy(Title[i], line, MAXMSG);
@@ -856,8 +856,13 @@ int  getFloat(char *s, float *y)
 //
 {
     char *endptr;
-    *y = (float) strtod(s, &endptr);
-    if (*endptr > 0) return(0);
+    double val;
+    if (s == NULL) return(0);
+    val = strtod(s, &endptr);
+    if (endptr == s || (unsigned char)*endptr > 0 || !isfinite(val))
+        return(0);
+    *y = (float) val;
+    if (!isfinite(*y)) return(0);
     return(1);
 }
 
@@ -872,8 +877,12 @@ int  getDouble(char *s, double *y)
 //
 {
     char *endptr;
-    *y = strtod(s, &endptr);
-    if (*endptr > 0) return(0);
+    double val;
+    if (s == NULL) return(0);
+    val = strtod(s, &endptr);
+    if (endptr == s || (unsigned char)*endptr > 0 || !isfinite(val))
+        return(0);
+    *y = val;
     return(1);
 }
 

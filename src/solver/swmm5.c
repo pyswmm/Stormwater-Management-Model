@@ -103,6 +103,7 @@
 #include <math.h>
 #include <time.h>
 #include <float.h>
+#include <limits.h>
 
 //-----------------------------------------------------------------------------
 //  SWMM's header files
@@ -322,8 +323,8 @@ int DLLEXPORT swmm_open(const char *f1, const char *f2, const char *f3)
         // --- open a SWMM project
         strcpy(InpDir, "");
         project_open(f1, f2, f3);
-        getAbsolutePath(f1, InpDir, sizeof(InpDir));
         if ( ErrorCode ) return ErrorCode;
+        getAbsolutePath(f1, InpDir, sizeof(InpDir));
         IsOpenFlag = TRUE;
         report_writeLogo();
 
@@ -730,12 +731,19 @@ int DLLEXPORT swmm_close()
     if ( IsOpenFlag ) project_close();
     report_writeSysTime();
     if ( Finp.file != NULL )
+    {
         fclose(Finp.file);
+        Finp.file = NULL;
+    }
     if ( Frpt.file != NULL )
+    {
         fclose(Frpt.file);
+        Frpt.file = NULL;
+    }
     if ( Fout.file != NULL )
     {
         fclose(Fout.file);
+        Fout.file = NULL;
         if ( Fout.mode == SCRATCH_FILE ) remove(Fout.name);
     }
     IsOpenFlag = FALSE;
@@ -805,13 +813,16 @@ int  DLLEXPORT swmm_getError(char *errMsg, int msgLen)
 //  Purpose: retrieves the code number and text of the error condition that
 //           caused SWMM to abort its analysis.
 {
+    if (errMsg == NULL || msgLen <= 0)
+        return ErrorCode;
+
     // --- copy text of last error message into errMsg
     if (ErrorCode > 0 && strlen(ErrorMsg) == 0)
         error_getMsg(ErrorCode, ErrorMsg);
-    sstrncpy(errMsg, ErrorMsg, msgLen);
+    sstrncpy(errMsg, ErrorMsg, (size_t)(msgLen - 1));
 
     // --- remove leading line feed from errMsg
-    if ( msgLen > 0 && errMsg[0] == '\n' ) errMsg[0] = ' ';
+    if ( errMsg[0] == '\n' ) errMsg[0] = ' ';
     return ErrorCode;
 }
 
@@ -843,6 +854,8 @@ void  DLLEXPORT swmm_getName(int objType, int index, char *name, int size)
 {
     char *idName = NULL;
 
+    if (name == NULL || size <= 0)
+        return;
     name[0] = '\0';
     if (!IsOpenFlag)
         return;
@@ -858,7 +871,7 @@ void  DLLEXPORT swmm_getName(int objType, int index, char *name, int size)
         case LINK:     idName = Link[index].ID;     break;
     }
     if (idName)
-        sstrncpy(name, idName, size);
+        sstrncpy(name, idName, (size_t)(size - 1));
 }
 
 //=============================================================================
@@ -947,8 +960,8 @@ void  DLLEXPORT swmm_setValue(int property, int index, double value)
         setRoutingStep(value);
         return;
     case swmm_REPORTSTEP:
-        if (!IsStartedFlag && value > 0)
-            ReportStep = (int)value;                
+        if (!IsStartedFlag && isfinite(value) && value >= 1.0 && value <= (double)INT_MAX)
+            ReportStep = (int)value;
         return;
     case swmm_NOREPORT:
         if (!IsStartedFlag)
@@ -1281,7 +1294,9 @@ double  getSavedSubcatchValue(int property, int index, int period)
     extern float* SubcatchResults;
 
     // --- order in which subcatchment was saved to output results file
-    int outIndex = Subcatch[index].rptFlag - 1;
+    int outIndex;
+    if (index < 0 || index >= Nobjects[SUBCATCH]) return 0;
+    outIndex = Subcatch[index].rptFlag - 1;
     if (outIndex < 0) return 0;
 
     output_readSubcatchResults(period, outIndex);
@@ -1316,7 +1331,9 @@ double  getSavedNodeValue(int property, int index, int period)
     extern float* NodeResults;
 
     // --- order in which node was saved to output results file
-    int outIndex = Node[index].rptFlag - 1;
+    int outIndex;
+    if (index < 0 || index >= Nobjects[NODE]) return 0;
+    outIndex = Node[index].rptFlag - 1;
     if (outIndex < 0) return 0;
 
     output_readNodeResults(period, outIndex);
@@ -1357,7 +1374,9 @@ double  getSavedLinkValue(int property, int index, int period)
     extern float* LinkResults;
 
     // --- order in which link was saved to output results file
-    int    outIndex = Link[index].rptFlag - 1;
+    int outIndex;
+    if (index < 0 || index >= Nobjects[LINK]) return 0;
+    outIndex = Link[index].rptFlag - 1;
     if (outIndex < 0) return 0;
 
     output_readLinkResults(period, outIndex);
@@ -1431,26 +1450,25 @@ double UCF(int u)
 
 size_t sstrncpy(char *dest, const char *src, size_t n)
 //
-//  Input:   dest = string to be copied to
+//  Input:   dest = string to be copied to (must hold at least n + 1 bytes)
 //           src = string to be copied from
-//           n = number of bytes to copy
-//  Output:  returns the size of dest
+//           n = maximum number of non-null characters to copy
+//  Output:  returns the length of dest
 //  Purpose: better version of standard strncpy function
 //
 {
-    int offset = 0;
-    if (n > 0)
+    size_t offset = 0;
+    if (dest == NULL) return 0;
+    if (src != NULL && n > 0)
     {
-        while (*(src + offset) != '\0')
+        while (offset < n && *(src + offset) != '\0')
         {
-            if (offset == n)
-                break;
             *(dest + offset) = *(src + offset);
             offset++;
         }
     }
     *(dest + offset) = '\0';
-    return strlen(dest);
+    return offset;
 }
 
 //=============================================================================
@@ -1464,28 +1482,36 @@ size_t sstrcat(char* dest, const char* src, size_t size)
 //  Purpose: safe version of standard strcat function
 //
 {
-    size_t dest_len, src_len, offset, src_index;
+    size_t dest_len, offset, src_index;
 
-    // obtain initial sizes
-    dest_len = strlen(dest);
-    src_len = strlen(src);
+    if (dest == NULL || size == 0)
+        return 0;
+
+    // obtain initial length bounded by size
+    dest_len = 0;
+    while (dest_len < size && dest[dest_len] != '\0')
+        dest_len++;
+    if (dest_len >= size)
+    {
+        dest[size - 1] = '\0';
+        return size - 1;
+    }
+    if (dest_len >= size - 1 || src == NULL)
+        return dest_len;
 
     // get the end of dest
     offset = dest_len;
 
     // append src
     src_index = 0;
-    while (*(src + src_index) != '\0')
+    while (*(src + src_index) != '\0' && offset < size - 1)
     {
         *(dest + offset) = *(src + src_index);
         offset++;
         src_index++;
-        // don't copy more than size - dest_len - 1 characters
-        if (offset == size - 1)
-            break;
     }
     *(dest + offset) = '\0';
-    return strlen(dest);
+    return offset;
 }
 
 //=============================================================================
@@ -1498,10 +1524,11 @@ int  strcomp(const char *s1, const char *s2)
 //  Purpose: does a case insensitive comparison of two strings.
 //
 {
-    int i;
+    size_t i;
+    if (s1 == NULL || s2 == NULL) return(0);
     for (i = 0; UCHAR(s1[i]) == UCHAR(s2[i]); i++)
     {
-        if (!s1[i+1] && !s2[i+1]) return(1);
+        if (!s1[i]) return(1);
     }
     return(0);
 }
@@ -1559,9 +1586,21 @@ char* getTempFileName(char* fname)
         #endif
     }
     // --- use system function mkstemp() to create a temporary file name
-    snprintf(fname, MAXFNAME, "%s/swmmXXXXXX", tmpdir);
+    int n, fd;
+    n = snprintf(fname, MAXFNAME, "%s/swmmXXXXXX", tmpdir);
+    if (n < 0 || n >= MAXFNAME)
+    {
+        fname[0] = '\0';
+        return NULL;
+    }
     // #####################################################################
-    mkstemp(fname);
+    fd = mkstemp(fname);
+    if (fd == -1)
+    {
+        fname[0] = '\0';
+        return NULL;
+    }
+    close(fd);
     return fname;
 
 #endif
@@ -1634,7 +1673,9 @@ void getAbsolutePath(const char* fname, char* absPath, size_t size)
 {
     char* endOfDir;
 
-    // --- case of empty file anme
+    // --- case of empty file name or destination buffer
+    if (absPath == NULL || size == 0)
+        return;
     if (fname == NULL || strlen(fname) == 0)
         return;
 
@@ -1644,14 +1685,27 @@ void getAbsolutePath(const char* fname, char* absPath, size_t size)
         #ifdef WINDOWS
             GetFullPathName((LPCSTR)fname, (DWORD)size, (LPSTR)absPath, NULL);
         #else
-            realpath(fname, absPath);
+            char resolved[PATH_MAX];
+            if (realpath(fname, resolved) == NULL)
+                return;
+            if (strlen(resolved) >= size)
+            {
+                absPath[0] = '\0';
+                return;
+            }
+            sstrncpy(absPath, resolved, size - 1);
         #endif
     }
 
     // --- otherwise copy fname to absPath
     else
     {
-        sstrncpy(absPath, fname, strlen(fname));
+        if (strlen(fname) >= size)
+        {
+            absPath[0] = '\0';
+            return;
+        }
+        sstrncpy(absPath, fname, size - 1);
     }
 
     // --- trim file name portion of absPath
@@ -1676,13 +1730,15 @@ char* addAbsolutePath(char* fname)
 //  Note:    fname must have been dimensioned to accept MAXFNAME characters.
 //
 {
-    size_t  n;
+    int  n;
     char buffer[MAXFNAME];
+    if (fname == NULL)
+        return NULL;
     if (isRelativePath(fname))
     {
         n = snprintf(buffer, MAXFNAME, "%s%s", InpDir, fname);
-        if (n > 0)
-            sstrncpy(fname, buffer, MAXFNAME);
+        if (n >= 0 && n < MAXFNAME)
+            sstrncpy(fname, buffer, MAXFNAME - 1);
     }
     return fname;
 }

@@ -45,6 +45,14 @@ char* error_getMsg(int errCode, char* msg)
 
 int  error_setInpError(int errcode, char* s)
 {
-    strcpy(ErrString, s);
+    if (s == NULL)
+    {
+        ErrString[0] = '\0';
+    }
+    else
+    {
+        strncpy(ErrString, s, 80);
+        ErrString[80] = '\0';
+    }
     return errcode;
 }

@@ -62,6 +62,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 
 // Protect against lack of compiler support for OpenMP
 #if defined(_OPENMP)
@@ -169,7 +170,7 @@ void project_readInput()
 
         double durationDate = EndDate - StartDate;
         double durationTime = EndTime - StartTime;
-        TotalDuration = floor(durationDate * SECperDAY + durationTime * SECperDAY);
+        TotalDuration = floor(durationDate * SECperDAY + durationTime * SECperDAY + 0.5);
         // #########################################################################
 
         // --- reporting step must be <= total duration
@@ -377,6 +378,7 @@ int project_findObject(int type, const char *id)
 //  Purpose: uses hash table to find index of an object with a given ID.
 //
 {
+    if ( type < 0 || type >= MAX_OBJ_TYPES || id == NULL ) return -1;
     return HTfind(Htable[type], id);
 }
 
@@ -390,6 +392,7 @@ char  *project_findID(int type, char *id)
 //  Purpose: uses hash table to find address of given string entry.
 //
 {
+    if ( type < 0 || type >= MAX_OBJ_TYPES || id == NULL ) return NULL;
     return HTfindKey(Htable[type], id);
 }
 
@@ -405,12 +408,14 @@ double ** project_createMatrix(int nrows, int ncols)
 {
     int i;
     double **a;
-
-    size_t size = (size_t)nrows * (size_t)ncols;
+    size_t size;
 
     // --- allocate pointers to rows
     if (nrows < 1 || ncols < 1)
         return NULL;
+    if ((size_t)nrows > ((size_t)-1) / sizeof(double) / (size_t)ncols)
+        return NULL;
+    size = (size_t)nrows * (size_t)ncols;
     a = (double **) malloc(nrows * sizeof(double *));
     if ( !a )
         return NULL;
@@ -426,7 +431,7 @@ double ** project_createMatrix(int nrows, int ncols)
         a[i] = a[i-1] + ncols;
 
     // --- fill matrix with zeroes
-    memset(a[0], 0, size);
+    memset(a[0], 0, size * sizeof(double));
 
     // --- return pointer to array of pointers to rows
     return a;
@@ -550,8 +555,12 @@ int project_readOption(char* s1, char* s2)
       //      function can be applied)
       case SWEEP_START:
       case SWEEP_END:
-        sstrncpy(strDate, s2, 24);
-        sstrcat(strDate, "/1947", 25);
+        if ( strlen(s2) >= sizeof(strDate) - 5 )
+        {
+            return error_setInpError(ERR_DATETIME, s2);
+        }
+        sstrncpy(strDate, s2, sizeof(strDate) - 1);
+        sstrcat(strDate, "/1947", sizeof(strDate));
         if ( !datetime_strToDate(strDate, &aDate) )
         {
             return error_setInpError(ERR_DATETIME, s2);
@@ -576,7 +585,9 @@ int project_readOption(char* s1, char* s2)
       case DRY_STEP:
       case REPORT_STEP:
       case RULE_STEP:
-        if ( !datetime_strToTime(s2, &aTime) )
+        if ( !datetime_strToTime(s2, &aTime) ||
+             !isfinite(aTime) || aTime < 0.0 ||
+             aTime >= (double)(INT_MAX / SECperDAY) )
         {
             return error_setInpError(ERR_DATETIME, s2);
         }
@@ -674,6 +685,11 @@ int project_readOption(char* s1, char* s2)
             }
             else
             {
+                if ( !isfinite(aTime) || aTime < 0.0 ||
+                     aTime >= (double)(INT_MAX / SECperDAY) )
+                {
+                    return error_setInpError(ERR_NUMBER, s2);
+                }
                 datetime_decodeTime(aTime, &h, &m, &s);
                 h += 24*(int)aTime;
                 s = s + 60*m + 3600*h;
@@ -973,6 +989,14 @@ void openFiles(const char *f1, const char *f2, const char *f3)
     Frpt.file = NULL;
     Fout.file = NULL;
 
+    // --- reject null file names
+    if (f1 == NULL || f2 == NULL || f3 == NULL)
+    {
+        writecon(FMT11);
+        ErrorCode = ERR_FILE_NAME;
+        return;
+    }
+
     // --- save file names
     sstrncpy(Finp.name, f1, MAXFNAME);
     sstrncpy(Frpt.name, f2, MAXFNAME);
@@ -996,6 +1020,8 @@ void openFiles(const char *f1, const char *f2, const char *f3)
     }
     if ((Frpt.file = fopen(f2,"wt")) == NULL)
     {
+       fclose(Finp.file);
+       Finp.file = NULL;
        writecon(FMT13);
        ErrorCode = ERR_RPT_FILE;
        return;
@@ -1230,18 +1256,27 @@ void deleteObjects()
         FREE(Subcatch[j].oldQual);
         FREE(Subcatch[j].newQual);
         FREE(Subcatch[j].pondedQual);
+        FREE(Subcatch[j].concPonded);
         FREE(Subcatch[j].totalLoad);
+        FREE(Subcatch[j].surfaceBuildup);
     }
     if ( Node ) for (j = 0; j < Nobjects[NODE]; j++)
     {
         FREE(Node[j].oldQual);
         FREE(Node[j].newQual);
+        FREE(Node[j].extQual);
+        FREE(Node[j].inQual);
+        FREE(Node[j].reactorQual);
+        FREE(Node[j].extPollutFlag);
     }
     if ( Link ) for (j = 0; j < Nobjects[LINK]; j++)
     {
         FREE(Link[j].oldQual);
         FREE(Link[j].newQual);
+        FREE(Link[j].extQual);
         FREE(Link[j].totalLoad);
+        FREE(Link[j].reactorQual);
+        FREE(Link[j].extPollutFlag);
         // Any inlet assigned to Link[j].inlet is freed in inlet_delete().
     }
 
@@ -1249,7 +1284,7 @@ void deleteObjects()
     infil_delete();
 
     // --- free memory used for storage exfiltration
-    if ( Node ) for (j = 0; j < Nnodes[STORAGE]; j++)
+    if ( Storage ) for (j = 0; j < Nnodes[STORAGE]; j++)
     {
         if ( Storage[j].exfil )
         {
@@ -1260,7 +1295,7 @@ void deleteObjects()
     }
 
     // --- free memory used for outfall pollutants loads
-    if ( Node ) for (j = 0; j < Nnodes[OUTFALL]; j++)
+    if ( Outfall ) for (j = 0; j < Nnodes[OUTFALL]; j++)
         FREE(Outfall[j].wRouted);
 
     // --- free memory used for nodal inflows & treatment functions

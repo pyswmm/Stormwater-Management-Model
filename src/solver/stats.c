@@ -298,17 +298,28 @@ int  stats_open()
 
     // --- divide range between min and max routing time steps into
     //     equal intervals using a logarithmic scale
-    logMaxTimeStep = log10(RouteStep);
-    logMinTimeStep = log10(MinRouteStep);
-    timeStepDelta = (logMaxTimeStep - logMinTimeStep) / (double)(TIMELEVELS-1);
-    TimeStepStats.timeStepIntervals[0] = RouteStep;
-    for (j = 1; j < TIMELEVELS; j++)
+    if ( RouteStep > 0.0 && MinRouteStep > 0.0 )
     {
-        TimeStepStats.timeStepIntervals[j] =
-            pow(10., logMaxTimeStep - j * timeStepDelta);
-        TimeStepStats.timeStepCounts[j] = 0;
+        logMaxTimeStep = log10(RouteStep);
+        logMinTimeStep = log10(MinRouteStep);
+        timeStepDelta = (logMaxTimeStep - logMinTimeStep) / (double)(TIMELEVELS-1);
+        TimeStepStats.timeStepIntervals[0] = RouteStep;
+        for (j = 1; j < TIMELEVELS; j++)
+        {
+            TimeStepStats.timeStepIntervals[j] =
+                pow(10., logMaxTimeStep - j * timeStepDelta);
+            TimeStepStats.timeStepCounts[j] = 0;
+        }
+        TimeStepStats.timeStepIntervals[TIMELEVELS - 1] = MinRouteStep;
     }
-    TimeStepStats.timeStepIntervals[TIMELEVELS - 1] = MinRouteStep;
+    else
+    {
+        for (j = 0; j < TIMELEVELS; j++)
+        {
+            TimeStepStats.timeStepIntervals[j] = RouteStep;
+            TimeStepStats.timeStepCounts[j] = 0;
+        }
+    }
     RoutingTimeSpan = 0.0;
     return 0;
 }
@@ -810,6 +821,7 @@ void  stats_findMaxStats()
 
     // --- following stats apply to all (startup + reporting) time periods
     stepCount = TimeStepStats.timeStepCount;
+    if ( stepCount == 0 ) return;
 
     // --- find nodes with highest nonconvergence frequency
     if ( RouteModel == DW )
@@ -821,7 +833,6 @@ void  stats_findMaxStats()
     if ( RouteModel != DW || CourantFactor == 0.0 ) return;
 
     // --- find nodes most frequently Courant critical
-    if ( stepCount == 0 ) return;
     for (j=0; j<Nobjects[NODE]; j++)
     {
         x = NodeStats[j].timeCourantCritical / stepCount;
@@ -875,12 +886,20 @@ int stats_getNodeStat(int index, TNodeStats **nodeStats)
 // Purpose:  Gets a Node Stat for toolkitAPI
 //
 {
+    if (NodeStats == NULL || nodeStats == NULL || *nodeStats == NULL)
+        return ERR_TKAPI_MEMORY;
+    if (index < 0 || index >= Nobjects[NODE])
+        return ERR_TKAPI_OBJECT_INDEX;
+
     // Perform memcopy
     memcpy(*nodeStats, &NodeStats[index], sizeof(TNodeStats));
 
     // Convert units
     // Current Average Depth
-    (*nodeStats)->avgDepth *= (UCF(LENGTH) / (double)ReportStepCount);
+    if (ReportStepCount > 0)
+        (*nodeStats)->avgDepth *= (UCF(LENGTH) / (double)ReportStepCount);
+    else
+        (*nodeStats)->avgDepth = 0.0;
     // Current Maximum Depth
     (*nodeStats)->maxDepth *= UCF(LENGTH);
     // Current Maximum Lateral Inflow
@@ -946,6 +965,13 @@ int stats_getOutfallStat(int index, TOutfallStats **outfallStats)
     int k, p;
     double *temp;
 
+    if (OutfallStats == NULL || outfallStats == NULL || *outfallStats == NULL)
+        return ERR_TKAPI_MEMORY;
+    if (index < 0 || index >= Nobjects[NODE])
+        return ERR_TKAPI_OBJECT_INDEX;
+    if (Node[index].type != OUTFALL)
+        return ERR_TKAPI_WRONG_TYPE;
+
     // fetch sub index
     k = Node[index].subIndex;
 
@@ -955,7 +981,7 @@ int stats_getOutfallStat(int index, TOutfallStats **outfallStats)
     (*outfallStats)->totalLoad = temp;
 
     // Perform Deep Copy of Pollutants Results
-    if (Nobjects[POLLUT] > 0)
+    if (Nobjects[POLLUT] > 0 && (*outfallStats)->totalLoad != NULL && OutfallStats[k].totalLoad != NULL)
         memcpy((*outfallStats)->totalLoad, OutfallStats[k].totalLoad, sizeof(double)*Nobjects[POLLUT]);
 
     // Perform unit conversions
@@ -968,7 +994,7 @@ int stats_getOutfallStat(int index, TOutfallStats **outfallStats)
     (*outfallStats)->maxFlow *= UCF(FLOW);
 
     // Convert Mass Units
-    if (Nobjects[POLLUT] > 0)
+    if (Nobjects[POLLUT] > 0 && (*outfallStats)->totalLoad != NULL)
     {
         for (p = 0; p < Nobjects[POLLUT]; p++) {
             if (Pollut[p].units == COUNT)
@@ -988,6 +1014,11 @@ int stats_getLinkStat(int index, TLinkStats **linkStats)
 // Purpose:  Gets a Link Stat for toolkitAPI
 //
 {
+    if (LinkStats == NULL || linkStats == NULL || *linkStats == NULL)
+        return ERR_TKAPI_MEMORY;
+    if (index < 0 || index >= Nobjects[LINK])
+        return ERR_TKAPI_OBJECT_INDEX;
+
     // Copy Structure
     memcpy(*linkStats, &LinkStats[index], sizeof(TLinkStats));
 
