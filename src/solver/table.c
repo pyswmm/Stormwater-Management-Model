@@ -379,6 +379,7 @@ int table_getNextEntry(TTable *table, double *x, double *y)
     if ( table->file.mode == USE_FILE )
         return table_getNextFileEntry(table, x, y);
     
+    if ( table->thisEntry == NULL ) return FALSE;
     entry = table->thisEntry->next;
     if ( entry )
     {
@@ -572,6 +573,7 @@ double  table_getMaxY(TTable *table, double x)
     TTableEntry* entry;
 
     entry = table->firstEntry;
+    if ( entry == NULL ) return 0.0;
     ymax = entry->y;
     while ( x > entry->x && entry->next )
     {
@@ -656,7 +658,7 @@ double table_getStorageDepth(TTable *table, double v)
 //  Purpose: finds depth for a given volume in a Storage Curve table.
 //
 {
-    double a1, a2, d1, d2, dd = 0.0, da = 0.0, v1, v2, s;
+    double a1, a2, d1, d2, dd = 0.0, da = 0.0, v1, v2, s, disc;
     TTableEntry* entry;
 
     // --- see if target volume is below that of 1st table entry
@@ -701,7 +703,9 @@ double table_getStorageDepth(TTable *table, double v)
             }
             // --- interpolate between volumes derived from curve
             s = da / dd;
-            return d1 + (sqrt(a1*a1 + 2.0*s*(v-v1)) - a1) / s;
+            disc = a1*a1 + 2.0*s*(v - v1);
+            if (disc < 0.0) disc = 0.0;
+            return d1 + (sqrt(disc) - a1) / s;
         }
 
         // --- replace point 1 with point 2
@@ -719,7 +723,9 @@ double table_getStorageDepth(TTable *table, double v)
     else
     {
         s = da / dd;
-        dd = (sqrt(a1*a1 + 2.0*s*(v - v1)) - a1) / s;
+        disc = a1*a1 + 2.0*s*(v - v1);
+        if (disc < 0.0) disc = 0.0;
+        dd = (sqrt(disc) - a1) / s;
         if (dd < 0.0) dd = 0.0;
     }
     return d1 + dd;
@@ -734,10 +740,17 @@ void   table_tseriesInit(TTable *table)
 //  Purpose: initializes the time bracket within a time series table.
 //
 {
-    table_getFirstEntry(table, &(table->x1), &(table->y1));
-    table->x2 = table->x1;
-    table->y2 = table->y1;
-    table_getNextEntry(table, &(table->x2), &(table->y2));
+    if ( table_getFirstEntry(table, &(table->x1), &(table->y1)) )
+    {
+        table->x2 = table->x1;
+        table->y2 = table->y1;
+        table_getNextEntry(table, &(table->x2), &(table->y2));
+    }
+    else
+    {
+        table->x2 = table->x1;
+        table->y2 = table->y1;
+    }
 }
 
 //=============================================================================
@@ -763,7 +776,8 @@ double table_tseriesLookup(TTable *table, double x, char extend)
     return table_interpolate(x, table->x1, table->y1, table->x2, table->y2);
     
     // --- end of external time series file has been reached
-    if ( table->file.mode == USE_FILE && feof(table->file.file) )
+    if ( table->file.mode == USE_FILE &&
+         (table->file.file == NULL || feof(table->file.file)) )
     {
         if (extend == TRUE) return table->y1;
         else return 0;
@@ -853,7 +867,7 @@ int  table_parseFileLine(char* line, TTable* table, double* x, double* y)
     DateTime t;              // time portion of date/time value
 
     // --- get 3 string tokens from line and check if its a comment
-    n = sscanf(line, "%s %s %s", s1, s2, s3);
+    n = sscanf(line, "%49s %49s %49s", s1, s2, s3);
 
     // --- return if line is blank or is a comment
     tStr = strtok(line, SEPSTR);

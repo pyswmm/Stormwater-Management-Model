@@ -225,6 +225,7 @@ int  climate_readParams(char* tok[], int ntoks)
 
       case 2: // Wind speeds
         // --- check if wind speeds will be supplied from climate file
+        if ( ntoks < 2 ) return error_setInpError(ERR_ITEMS, "");
         if ( strcomp(tok[1], w_FILE) )
         {
             Wind.type = FILE_WIND;
@@ -535,7 +536,7 @@ void climate_openFile()
 //  Purpose: opens a climate file and reads in first set of values.
 //
 {
-    int i, m, y;
+    int i, m = 0, y = 0;
 
     // --- open the file
     if ( (Fclimate.file = fopen(Fclimate.name, "rt")) == NULL )
@@ -567,10 +568,13 @@ void climate_openFile()
         datetime_decodeDate(StartDate, &FileYear, &FileMonth, &FileDay);
     else
         datetime_decodeDate(Temp.fileStartDate, &FileYear, &FileMonth, &FileDay);
-    while ( !feof(Fclimate.file) )
+    while ( !ErrorCode && !feof(Fclimate.file) )
     {
         sstrncpy(FileLine, "", 0);
+        y = 0;
+        m = 0;
         readFileLine(&y, &m);
+        if ( ErrorCode ) return;
         if ( y == FileYear && m == FileMonth ) break;
     }
     if ( feof(Fclimate.file) )
@@ -838,7 +842,7 @@ void setTemp(DateTime theDate)
         if ( hour < Hrsr )
             Temp.ta = Tmin + Trng1/2.0 * sin(PI/Dydif * (Hrsr - hour));
         else if ( hour >= Hrsr && hour <= Hrss )
-            Temp.ta = Tave + Trng * sin(PI/Dhrdy * (Hrday - hour));
+            Temp.ta = (fabs(Dhrdy) < 1e-12) ? Tave : Tave + Trng * sin(PI/Dhrdy * (Hrday - hour));
         else
             Temp.ta = Tmax - Trng * sin(PI/Dydif * (hour - Hrss));
     }
@@ -995,11 +999,17 @@ double getTempEvap(int day, double tave, double trng)
     double dr = 1.0 + 0.033*cos(a*day);          //relative earth-sun distance
     double phi = Temp.anglat*2.0*PI/360.0;       //latitude angle (rad)
     double del = 0.4093*sin(a*(284.+(double)day)); //solar declination angle (rad)
-    double omega = acos(-tan(phi)*tan(del));     //sunset hour angle (rad)
-    double ra = 37.6*dr*                         //extraterrestrial radiation
-                (omega*sin(phi)*sin(del) +
-                 cos(phi)*cos(del)*sin(omega));
-    double e = 0.0023*ra/lamda*sqrt(tr)*(ta+17.8);    //evap. rate (mm/day)
+    double omegaArg = -tan(phi)*tan(del);         //sunset hour angle cosine
+    double omega;                                //sunset hour angle (rad)
+    double ra;                                   //extraterrestrial radiation
+    double e;                                    //evap. rate (mm/day)
+    if      ( omegaArg <= -1.0 ) omega = PI;
+    else if ( omegaArg >= 1.0 )  omega = 0.0;
+    else                         omega = acos(omegaArg);
+    ra = 37.6*dr*
+         (omega*sin(phi)*sin(del) +
+          cos(phi)*cos(del)*sin(omega));
+    e = 0.0023*ra/lamda*sqrt(tr)*(ta+17.8);
     if ( e < 0.0 ) e = 0.0;
     if ( UnitSystem == US ) e /= MMperINCH;           //evap rate (in/day)
     return e;
@@ -1027,10 +1037,13 @@ int  getFileFormat()
     if ( fgets(line, MAXLINE, Fclimate.file) == NULL ) return UNKNOWN_FORMAT;
 
     // --- check for TD3200 format
-    sstrncpy(recdType, line, 3);
-    sstrncpy(filler, &line[23], 4);
-    if ( strcmp(recdType, "DLY") == 0 &&
-         strcmp(filler, "9999")  == 0 ) return TD3200;
+    if ( strlen(line) >= 27 )
+    {
+        sstrncpy(recdType, line, 3);
+        sstrncpy(filler, &line[23], 4);
+        if ( strcmp(recdType, "DLY") == 0 &&
+             strcmp(filler, "9999")  == 0 ) return TD3200;
+    }
 
     // --- check for DLY0204 format
     if ( strlen(line) >= 233 )
@@ -1041,7 +1054,7 @@ int  getFileFormat()
     }
 
     // --- check for USER_PREPARED format
-    n = sscanf(line, "%s %d %d %d %s", staID, &y, &m, &d, s);
+    n = sscanf(line, "%79s %d %d %d %79s", staID, &y, &m, &d, s);
     if ( n == 5 ) return USER_PREPARED;
 
     // --- check for GHCND format
@@ -1089,7 +1102,7 @@ void readUserFileLine(int* y, int* m)
 {
     int n;
     char staID[80];
-    n = sscanf(FileLine, "%s %d %d", staID, y, m);
+    n = sscanf(FileLine, "%79s %d %d", staID, y, m);
     if ( n < 3 )
     {
         report_writeErrorMsg(ERR_CLIMATE_FILE_READ, Fclimate.name);
@@ -1169,7 +1182,7 @@ void readFileValues()
 //
 {
     int  i, j;
-    int  y, m;
+    int  y = 0, m = 0;
 
     // --- initialize FileData array to missing values
     for ( i=0; i<MAXCLIMATEVARS; i++)
@@ -1181,8 +1194,11 @@ void readFileValues()
     {
         // --- return when date on line is after current file date
         if ( feof(Fclimate.file) ) return;
+        y = 0;
+        m = 0;
         readFileLine(&y, &m);
-        if ( y > FileYear || m > FileMonth ) return;
+        if ( ErrorCode || (y == 0 && m == 0) ) return;
+        if ( y > FileYear || (y == FileYear && m > FileMonth) ) return;
 
         // --- parse climate values from file line
         switch (FileFormat)
@@ -1216,7 +1232,7 @@ void parseUserFileLine()
     double x;
 
     // --- read day, Tmax, Tmin, Evap, & Wind from file line
-    n = sscanf(FileLine, "%s %d %d %d %s %s %s %s",
+    n = sscanf(FileLine, "%79s %d %d %d %79s %79s %79s %79s",
         staID, &y, &m, &d, s0, s1, s2, s3);
     if ( n < 4 ) return;
     if ( d < 1 || d > 31 ) return;
@@ -1257,6 +1273,7 @@ void parseTD3200FileLine()
     char param[5] = "";
 
     // --- parse parameter name
+    if ( strlen(FileLine) < 15 ) return;
     sstrncpy(param, &FileLine[11], 4);
 
     // --- see if parameter is temperature, evaporation or wind speed
@@ -1285,11 +1302,12 @@ void setTD3200FileValues(int i)
     int  j, k, d;
 
     // --- parse number of days with data from cols. 27-29 of file line
+    if ( strlen(FileLine) < 30 ) return;
     sstrncpy(valCount, &FileLine[27], 3);
     nValues = atoi(valCount);
 
     // --- check for enough characters on line
-    if ( (int)strlen(FileLine) >= 12*nValues + 30 )
+    if ( nValues > 0 && (size_t)nValues <= (strlen(FileLine) - 30) / 12 )
     {
         // --- for each day's value
         for (j=0; j<nValues; j++)
@@ -1348,6 +1366,9 @@ void parseDLY0204FileLine()
     char code[2]  = "";
     double x;
 
+    // --- check for 233 characters on line
+    if ( strlen(FileLine) < 233 ) return;
+
     // --- parse parameter name
     sstrncpy(param, &FileLine[13], 3);
 
@@ -1357,9 +1378,6 @@ void parseDLY0204FileLine()
     else if ( p == 2 ) p = TMIN;
     else if ( p == 151 ) p = EVAP;
     else return;
-
-    // --- check for 233 characters on line
-    if ( strlen(FileLine) < 233 ) return;
 
     // --- for each of 31 days
     k = 16;
@@ -1450,7 +1468,10 @@ void readGhcndFileLine(int* y, int* m)
 //  Purpose: reads year & month from line of a NCDC GHCN Daily climate file.
 //
 {
-    int n = sscanf(&FileLine[FileDateFieldPos], "%4d%2d", y, m);
+    int len = (int)strlen(FileLine);
+    int n = 0;
+    if ( FileDateFieldPos >= 0 && FileDateFieldPos + 6 <= len )
+        n = sscanf(&FileLine[FileDateFieldPos], "%4d%2d", y, m);
     if ( n != 2 )
     {
         *y = -99999;
@@ -1470,9 +1491,11 @@ void parseGhcndFileLine()
 //
 {
     int y, m, d, n, i;
+    int len = (int)strlen(FileLine);
     double v;
 
     // --- parse day of month from date field
+    if ( FileDateFieldPos < 0 || FileDateFieldPos + 8 > len ) return;
     n = sscanf(&FileLine[FileDateFieldPos], "%4d%2d%2d", &y, &m, &d);
     if ( n < 3 ) return;
     if ( d < 1 || d > 31 ) return;
@@ -1480,7 +1503,7 @@ void parseGhcndFileLine()
     // --- parse climate variables
     for (i = TMIN; i <= WIND; i++)
     {
-        if ( FileFieldPos[i] >= 0 )
+        if ( FileFieldPos[i] >= 0 && FileFieldPos[i] < len )
         {
             if ( sscanf(&FileLine[FileFieldPos[i]], "%8lf", &v) > 0 )
             {

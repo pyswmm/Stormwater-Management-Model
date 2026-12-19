@@ -23,6 +23,7 @@
 
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 #include "headers.h"
 
 //-----------------------------------------------------------------------------
@@ -149,7 +150,8 @@ int readGageSeriesFormat(char* tok[], int ntoks, double x[])
         x[2] = floor(aTime*SECperDAY + 0.5);
     }
     else return error_setInpError(ERR_DATETIME, tok[2]);
-    if ( x[2] <= 0.0 ) return error_setInpError(ERR_DATETIME, tok[2]);
+    if ( !isfinite(x[2]) || x[2] < 1.0 || x[2] > (double)INT_MAX )
+        return error_setInpError(ERR_DATETIME, tok[2]);
 
     // --- get snow catch deficiency factor
     if ( !getDouble(tok[3], &x[3]) )
@@ -183,7 +185,8 @@ int readGageFileFormat(char* tok[], int ntoks, double x[])
         x[2] = floor(aTime*SECperDAY + 0.5);
     }
     else return error_setInpError(ERR_DATETIME, tok[2]);
-    if ( x[2] <= 0.0 ) return error_setInpError(ERR_DATETIME, tok[2]);
+    if ( !isfinite(x[2]) || x[2] < 1.0 || x[2] > (double)INT_MAX )
+        return error_setInpError(ERR_DATETIME, tok[2]);
 
     // --- get snow catch deficiency factor
     if ( !getDouble(tok[3], &x[3]) )
@@ -248,7 +251,19 @@ void  gage_validate(int j)
         {
             report_writeErrorMsg(ERR_RAIN_GAGE_TSERIES, Gage[j].ID);
         }
-        gageInterval = (int)(floor(Tseries[k].dxMin*SECperDAY + 0.5));
+        if ( !isfinite(Tseries[k].dxMin) || Tseries[k].dxMin <= 0.0 ||
+             Tseries[k].dxMin >= BIG )
+        {
+            gageInterval = 0;
+        }
+        else if ( Tseries[k].dxMin * SECperDAY + 0.5 >= (double)INT_MAX )
+        {
+            gageInterval = INT_MAX;
+        }
+        else
+        {
+            gageInterval = (int)(floor(Tseries[k].dxMin*SECperDAY + 0.5));
+        }
         if ( gageInterval > 0 && Gage[j].rainInterval > gageInterval )
         {
             report_writeErrorMsg(ERR_RAIN_GAGE_INTERVAL, Gage[j].ID);
@@ -606,10 +621,19 @@ int getFirstRainfall(int j)
         if ( Frain.file && Gage[j].endFilePos > Gage[j].startFilePos )
         {
             // --- retrieve 1st date & rainfall volume from file
-            fseek(Frain.file, Gage[j].startFilePos, SEEK_SET);
-            fread(&Gage[j].startDate, sizeof(DateTime), 1, Frain.file);
-            fread(&vFirst, sizeof(float), 1, Frain.file);
+            if ( fseek(Frain.file, Gage[j].startFilePos, SEEK_SET) != 0 ||
+                 fread(&Gage[j].startDate, sizeof(DateTime), 1, Frain.file) != 1 ||
+                 fread(&vFirst, sizeof(float), 1, Frain.file) != 1 )
+            {
+                Gage[j].startDate = NO_DATE;
+                return 0;
+            }
             Gage[j].currentFilePos = ftell(Frain.file);
+            if ( Gage[j].currentFilePos < 0 )
+            {
+                Gage[j].startDate = NO_DATE;
+                return 0;
+            }
 
             // --- convert rainfall to intensity
             Gage[j].rainfall = convertRainfall(j, (double)vFirst);
@@ -668,12 +692,17 @@ int getNextRainfall(int j)
         {
         if ( Gage[j].dataSource == RAIN_FILE )
         {
-            if ( Frain.file && Gage[j].currentFilePos < Gage[j].endFilePos )
+            if ( Frain.file && Gage[j].currentFilePos >= 0 &&
+                 Gage[j].currentFilePos < Gage[j].endFilePos )
             {
-                fseek(Frain.file, Gage[j].currentFilePos, SEEK_SET);
-                fread(&Gage[j].nextDate, sizeof(DateTime), 1, Frain.file);
-                fread(&vNext, sizeof(float), 1, Frain.file);
+                if ( fseek(Frain.file, Gage[j].currentFilePos, SEEK_SET) != 0 ||
+                     fread(&Gage[j].nextDate, sizeof(DateTime), 1, Frain.file) != 1 ||
+                     fread(&vNext, sizeof(float), 1, Frain.file) != 1 )
+                {
+                    return 0;
+                }
                 Gage[j].currentFilePos = ftell(Frain.file);
+                if ( Gage[j].currentFilePos < 0 ) return 0;
                 rNext = convertRainfall(j, (double)vNext);
             }
             else return 0;

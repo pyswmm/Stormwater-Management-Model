@@ -141,8 +141,8 @@ void  rain_open(void)
     else switch ( Frain.mode )
     {
       case SCRATCH_FILE:
-        getTempFileName(Frain.name);
-        if ( (Frain.file = fopen(Frain.name, "w+b")) == NULL)
+        if ( getTempFileName(Frain.name) == NULL ||
+             (Frain.file = fopen(Frain.name, "w+b")) == NULL )
         {
             report_writeErrorMsg(ERR_RAIN_FILE_SCRATCH, "");
             return;
@@ -227,6 +227,7 @@ void createRainFile(int count)
     // --- write default fill-in header records to file for each gage
     //     (will be replaced later with actual records)
     if ( count > 0 ) report_writeRainStats(-1, &RainStats);
+    memset(staID, 0, sizeof(staID));
     strcpy(staID, " ");
     for ( i = 0;  i < count; i++ )
     {
@@ -252,6 +253,7 @@ void createRainFile(int count)
             // --- write header records for gage to beginning of rain file
             filePos3 = ftell(Frain.file);
             fseek(Frain.file, filePos1, SEEK_SET);
+            memset(staID, 0, sizeof(staID));
             sstrncpy(staID, Gage[i].staID, MAXMSG);
             interval = Interval;
             fwrite(staID,      sizeof(char), MAXMSG+1, Frain.file);
@@ -346,9 +348,9 @@ void initRainFile(void)
 //
 {
     char  fileStamp[] = "SWMM5-RAIN";
-    char  fStamp[] = "SWMM5-RAIN";
+    char  fStamp[sizeof(fileStamp)] = "";
     int   i;
-    int   kount;
+    int   kount = 0;
     long  filePos;
 
     // --- make sure interface file is open and no error condition
@@ -356,14 +358,23 @@ void initRainFile(void)
 
     // --- check that interface file contains proper file stamp
     rewind(Frain.file);
-    fread(fStamp, sizeof(char), strlen(fileStamp), Frain.file);
-    if ( strcmp(fStamp, fileStamp) != 0 )
+    if ( fread(fStamp, sizeof(char), strlen(fileStamp), Frain.file) != strlen(fileStamp) ||
+         strcmp(fStamp, fileStamp) != 0 )
     {
         report_writeErrorMsg(ERR_RAIN_IFACE_FORMAT, "");
         return;
     }
-    fread(&kount, sizeof(int), 1, Frain.file);
+    if ( fread(&kount, sizeof(int), 1, Frain.file) != 1 || kount < 0 )
+    {
+        report_writeErrorMsg(ERR_RAIN_IFACE_FORMAT, "");
+        return;
+    }
     filePos = ftell(Frain.file);
+    if ( filePos < 0 )
+    {
+        report_writeErrorMsg(ERR_RAIN_IFACE_FORMAT, "");
+        return;
+    }
 
     // --- locate information for each raingage in interface file
     for ( i = 0; i < Nobjects[GAGE]; i++ )
@@ -397,12 +408,18 @@ int findGageInFile(int i, int kount)
 
     for ( k = 1; k <= kount; k++ )
     {
-        fread(staID,      sizeof(char), MAXMSG+1, Frain.file);
-        fread(&interval,  sizeof(int), 1, Frain.file);
-        fread(&filePos1,  sizeof(int), 1, Frain.file);
-        fread(&filePos2,  sizeof(int), 1, Frain.file);
+        if ( fread(staID,     sizeof(char), MAXMSG+1, Frain.file) != MAXMSG+1 ||
+             fread(&interval, sizeof(int),  1,        Frain.file) != 1 ||
+             fread(&filePos1, sizeof(int),  1,        Frain.file) != 1 ||
+             fread(&filePos2, sizeof(int),  1,        Frain.file) != 1 )
+        {
+            return FALSE;
+        }
+        staID[MAXMSG] = '\0';
         if ( strcmp(staID, Gage[i].staID) == 0 )
         {
+            if ( interval <= 0 || filePos1 < 0 || filePos2 < filePos1 )
+                return FALSE;
             // --- match found; save file parameters
             Gage[i].rainType     = RAINFALL_VOLUME;
             Gage[i].rainInterval = interval;
@@ -464,16 +481,19 @@ int findFileFormat(FILE *f, int i, int *hdrLines)
         }
 
         // --- check for NWS space delimited format w/ station name
-        n = sscanf(&line[37], "%2d %4s %2s %4d", &div, elemType, recdType, &year);
-        if ( n == 4 )
+        if ( strlen(line) > 37 )
         {
-            Interval = getNWSInterval(elemType);
-            TimeOffset = Interval;
-            if ( Interval > 0 )
+            n = sscanf(&line[37], "%2d %4s %2s %4d", &div, elemType, recdType, &year);
+            if ( n == 4 )
             {
-                fileFormat = NWS_SPACE_DELIMITED;
-                hasStationName = TRUE;
-                break;
+                Interval = getNWSInterval(elemType);
+                TimeOffset = Interval;
+                if ( Interval > 0 )
+                {
+                    fileFormat = NWS_SPACE_DELIMITED;
+                    hasStationName = TRUE;
+                    break;
+                }
             }
         }
 
@@ -491,16 +511,19 @@ int findFileFormat(FILE *f, int i, int *hdrLines)
         }
 
         // --- check for NWS comma delimited format w/ station name
-        n = sscanf(&line[37], "%2d,%4s,%2s,%4d", &div, elemType, recdType, &year);
-        if ( n == 4 )
+        if ( strlen(line) > 37 )
         {
-            Interval = getNWSInterval(elemType);
-            TimeOffset = Interval;
-            if ( Interval > 0 )
+            n = sscanf(&line[37], "%2d,%4s,%2s,%4d", &div, elemType, recdType, &year);
+            if ( n == 4 )
             {
-                fileFormat = NWS_COMMA_DELIMITED;
-                hasStationName = TRUE;
-                break;
+                Interval = getNWSInterval(elemType);
+                TimeOffset = Interval;
+                if ( Interval > 0 )
+                {
+                    fileFormat = NWS_COMMA_DELIMITED;
+                    hasStationName = TRUE;
+                    break;
+                }
             }
         }
 
@@ -595,7 +618,7 @@ int findNWSOnlineFormat(FILE *f, char *line)
 
     // --- read in the first header line of the file
     rewind(f);
-    fgets(line, MAXLINE, f);
+    if ( fgets(line, MAXLINE, f) == NULL ) return UNKNOWN_FORMAT;
 
     // --- if 'HPCP' appears then file is for hourly data
     if ( (str = strstr(line, "HPCP")) != NULL )
@@ -630,6 +653,7 @@ int findNWSOnlineFormat(FILE *f, char *line)
 
         // --- use pointer arithmetic to convert pointer to character position
         n = (int)(str - line);
+        if ( n < 11 ) return UNKNOWN_FORMAT;
         DataOffset = n - 11;
         return fileFormat;
     }
@@ -761,7 +785,7 @@ int readNWSLine(char *line, int fileFormat, DateTime day1, DateTime day2)
 
       case NWS_ONLINE_60:
       case NWS_ONLINE_15:
-        if ( lineLength <= DataOffset + 23 ) return 0;
+        if ( DataOffset < 0 || lineLength <= DataOffset + 23 ) return 0;
         if ( sscanf(&line[DataOffset], "%4d%2d%2d", &y, &m, &d) < 3 ) return 0;
         k = DataOffset + 8;
         break;
@@ -804,6 +828,11 @@ int readNWSLine(char *line, int fileFormat, DateTime day1, DateTime day2)
 
           case NWS_ONLINE_60:
           case NWS_ONLINE_15:
+              if ( ValueOffset < 0 || ValueOffset >= lineLength )
+              {
+                  n = 0;
+                  break;
+              }
               n = sscanf(&line[k], " %2d:%2d", &hour, &minute);
               n += readNwsOnlineValue(&line[ValueOffset], &v, &flag1);
 
@@ -927,6 +956,7 @@ int readCMCLine(char *line, int fileFormat, DateTime day1, DateTime day2)
     DateTime date1;
     long     sn, v;
     int      col, j, jMax, elem, y, m, d, hour, minute;
+    int      lineLength = (int)strlen(line);
     float    x;
 
     // --- get year, month, day & element code from line
@@ -962,6 +992,7 @@ int readCMCLine(char *line, int fileFormat, DateTime day1, DateTime day2)
     if ( fileFormat == CMC_FIF ) jMax = 96;
     for (j=1; j<=jMax; j++)
     {
+        if ( col >= lineLength ) return 0;
         if ( sscanf(&line[col], "%6ld%c", &v, &flag) < 2 ) return 0;
         col += 7;
         if ( v == -99999 ) isMissing = TRUE;
@@ -1088,15 +1119,32 @@ void saveAccumRainfall(DateTime date1, int hour, int minute, long v)
 //
 {
     DateTime date2;
+    long     diff, count;
     int      n, j;
     float    x;
 
-    // --- return if accumulated start date is missing
-    if ( AccumStartDate == NO_DATE ) return;
+    // --- return if accumulated start date is missing or interval invalid
+    if ( AccumStartDate == NO_DATE || Interval <= 0 )
+    {
+        AccumStartDate = NO_DATE;
+        return;
+    }
 
     // --- find number of recording intervals over accumulation period
     date2 = date1 + datetime_encodeTime(hour, minute, 0);
-    n = (datetime_timeDiff(date2, AccumStartDate) / Interval) + 1;
+    diff = datetime_timeDiff(date2, AccumStartDate);
+    if ( diff < 0 )
+    {
+        AccumStartDate = NO_DATE;
+        return;
+    }
+    count = (diff / Interval) + 1;
+    if ( count <= 0 || count > 1000000L )
+    {
+        AccumStartDate = NO_DATE;
+        return;
+    }
+    n = (int)count;
 
     // --- update count of rain or missing periods
     if ( v == 99999 )
