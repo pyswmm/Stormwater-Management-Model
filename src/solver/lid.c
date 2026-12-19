@@ -997,12 +997,14 @@ void validateLidProc(int j)
         ||   LidProcs[j].pavement.kSat       <= 0.0 
         ||   LidProcs[j].pavement.voidFrac   <= 0.0
         ||   LidProcs[j].pavement.voidFrac   >  1.0
-        ||   LidProcs[j].pavement.impervFrac >  1.0 )
+        ||   LidProcs[j].pavement.impervFrac <  0.0
+        ||   LidProcs[j].pavement.impervFrac >= 1.0 )
 
         {
-            sstrncpy(Msg, LidProcs[j].ID, MAXMSG);
-            sstrcat(Msg, ERR_PAVE_LAYER, MAXMSG);
-            report_writeErrorMsg(ERR_LID_PARAMS, Msg);
+            char errMsg[MAXMSG + 1];
+            sstrncpy(errMsg, LidProcs[j].ID, MAXMSG);
+            sstrcat(errMsg, ERR_PAVE_LAYER, MAXMSG);
+            report_writeErrorMsg(ERR_LID_PARAMS, errMsg);
         }
     }
 
@@ -1021,15 +1023,25 @@ void validateLidProc(int j)
         }
     }
 
+    //... set storage layer parameters of a green roof before validation
+    if ( LidProcs[j].lidType == GREEN_ROOF )
+    {
+        LidProcs[j].storage.thickness = LidProcs[j].drainMat.thickness;
+        LidProcs[j].storage.voidFrac = LidProcs[j].drainMat.voidFrac;
+        LidProcs[j].storage.clogFactor = 0.0;
+        LidProcs[j].storage.kSat = 0.0;
+    }
+
     //... check storage layer parameters
     if ( LidProcs[j].storage.thickness > 0.0 )
     {
         if ( LidProcs[j].storage.voidFrac <= 0.0 ||
              LidProcs[j].storage.voidFrac > 1.0 )
         {
-            sstrncpy(Msg, LidProcs[j].ID, MAXMSG);
-            sstrcat(Msg, ERR_STOR_LAYER, MAXMSG);
-            report_writeErrorMsg(ERR_LID_PARAMS, Msg);
+            char errMsg[MAXMSG + 1];
+            sstrncpy(errMsg, LidProcs[j].ID, MAXMSG);
+            sstrcat(errMsg, ERR_STOR_LAYER, MAXMSG);
+            report_writeErrorMsg(ERR_LID_PARAMS, errMsg);
         }
     }
 
@@ -1106,15 +1118,6 @@ void validateLidProc(int j)
     if ( LidProcs[j].lidType == RAIN_BARREL )
     {
         LidProcs[j].storage.voidFrac = 1.0;
-        LidProcs[j].storage.kSat = 0.0;
-    }
-
-    //... set storage layer parameters of a green roof 
-    if ( LidProcs[j].lidType == GREEN_ROOF )
-    {
-        LidProcs[j].storage.thickness = LidProcs[j].drainMat.thickness;
-        LidProcs[j].storage.voidFrac = LidProcs[j].drainMat.voidFrac;
-        LidProcs[j].storage.clogFactor = 0.0;
         LidProcs[j].storage.kSat = 0.0;
     }
 }
@@ -1487,8 +1490,8 @@ void  lid_addDrainLoads(int j, double c[], double tStep)
             isRunoffLoad = (lidUnit->drainNode >= 0 ||
                             lidUnit->drainSubcatch == j);
             
-            //... for each pollutant not routed back on to subcatchment surface
-            if (!lidUnit->toPerv) for (p = 0; p < Nobjects[POLLUT]; p++)
+            //... for each pollutant in drain flow not returned to pervious area
+            if (lidUnit->newDrainFlow > 0.0) for (p = 0; p < Nobjects[POLLUT]; p++)
             {
                 //... get mass load flowing through the drain
                 w = lidUnit->newDrainFlow * c[p] * tStep * LperFT3 * Pollut[p].mcf;
@@ -1725,7 +1728,7 @@ void findNativeInfil(int j, double tStep)
     nonLidArea = Subcatch[j].area - Subcatch[j].lidArea;
     if ( nonLidArea > 0.0 && Subcatch[j].fracImperv < 1.0 )
     {
-        NativeInfil = Vinfil / nonLidArea / tStep;
+        NativeInfil = Vinfil / (nonLidArea * (1.0 - Subcatch[j].fracImperv)) / tStep;
     }
 
     //... otherwise find infil. rate for the subcatchment's rainfall + runon
@@ -1872,8 +1875,8 @@ void evalLidUnit(int j, TLidUnit* lidUnit, double lidArea, double lidInflow,
     }
  
     //... update system flow balance if drain flow goes to a
-    //    conveyance system node
-    if ( lidUnit->drainNode >= 0 )
+    //    conveyance system node or back to its own subcatchment
+    if ( lidUnit->drainNode >= 0 || lidUnit->drainSubcatch == j )
     {
         massbal_updateRunoffTotals(RUNOFF_DRAINS, lidDrain * tStep);
     }
@@ -1975,8 +1978,9 @@ void lid_writeWaterBalance()
                       lidUnit->waterBalance.infil +
                       lidUnit->waterBalance.surfFlow +
                       lidUnit->waterBalance.drainFlow;
-            if ( inflow > 0.0 ) err = (inflow - outflow) / inflow;
-            else                err = 1.0;
+            if ( inflow > 0.0 )       err = (inflow - outflow) / inflow;
+            else if ( outflow > 0.0 ) err = -1.0;
+            else                      err = 0.0;
             fprintf(Frpt.file, "  %10.2f", err*100.0);
             lidList = lidList->nextLidUnit;
         }
@@ -2267,10 +2271,14 @@ void lid_updateLidGroup(int index)
     gw = Subcatch[index].groundwater;
     if (gw)
     {
-        a = Aquifer[gw->aquifer];
-        gw->maxInfilVol = (gw->surfElev - gw->waterTableElev) *
-            (a.porosity - gw->theta) /
-            subcatch_getFracPerv(index);
+        double fracPerv = subcatch_getFracPerv(index);
+        if (fracPerv > 0.0)
+        {
+            a = Aquifer[gw->aquifer];
+            gw->maxInfilVol = (gw->surfElev - gw->waterTableElev) *
+                (a.porosity - gw->theta) / fracPerv;
+        }
+        else gw->maxInfilVol = 0.0;
     }
 
 }

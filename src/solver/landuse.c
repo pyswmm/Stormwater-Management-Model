@@ -591,7 +591,7 @@ double landuse_getWashoffLoad(int i, int p, double area,
     //     so that things will balance
     else
     {
-        massbal_updateLoadingTotals(BUILDUP_LOAD, p, washoffLoad);
+        massbal_updateLoadingTotals(BUILDUP_LOAD, p, washoffLoad - buildup);
         landFactor[i].buildup[p] = 0.0;
     }
 	

@@ -384,6 +384,62 @@ double lidproc_getOutflow(TLidUnit* lidUnit, TLidProc* lidProc, double inflow,
     theLidUnit->storageDepth = x[STOR];
     for (i = 0; i < MAX_LAYERS; i++) theLidUnit->oldFluxRates[i] = f[i];
 
+    //... update stored layer volumes from final moisture levels
+    switch (theLidProc->lidType)
+    {
+    case ROOF_DISCON:
+        SurfaceVolume = x[SURF];
+        PaveVolume    = 0.0;
+        SoilVolume    = 0.0;
+        StorageVolume = 0.0;
+        break;
+    case RAIN_BARREL:
+        SurfaceVolume = 0.0;
+        PaveVolume    = 0.0;
+        SoilVolume    = 0.0;
+        StorageVolume = x[STOR];
+        break;
+    case VEG_SWALE:
+    {
+        double depth = MIN(x[SURF], theLidProc->surface.thickness);
+        double slope = theLidProc->surface.sideSlope;
+        double topWidth = MAX(theLidUnit->fullWidth, 0.5);
+        double botWidth = topWidth - 2.0 * slope * theLidProc->surface.thickness;
+        if ( botWidth < 0.5 )
+        {
+            botWidth = 0.5;
+            slope = 0.5 * (topWidth - 0.5) / theLidProc->surface.thickness;
+        }
+        SurfaceVolume = (depth * (botWidth + slope * depth)) *
+                        theLidProc->surface.voidFrac / topWidth;
+        PaveVolume    = 0.0;
+        SoilVolume    = 0.0;
+        StorageVolume = 0.0;
+        break;
+    }
+    case POROUS_PAVEMENT:
+        SurfaceVolume = x[SURF] * theLidProc->surface.voidFrac;
+        PaveVolume    = x[PAVE] * theLidProc->pavement.voidFrac *
+                        (1.0 - theLidProc->pavement.impervFrac);
+        SoilVolume    = x[SOIL] * theLidProc->soil.thickness;
+        StorageVolume = x[STOR] * theLidProc->storage.voidFrac;
+        break;
+    case GREEN_ROOF:
+    case BIO_CELL:
+    case RAIN_GARDEN:
+        SurfaceVolume = x[SURF] * theLidProc->surface.voidFrac;
+        PaveVolume    = 0.0;
+        SoilVolume    = x[SOIL] * theLidProc->soil.thickness;
+        StorageVolume = x[STOR] * theLidProc->storage.voidFrac;
+        break;
+    case INFIL_TRENCH:
+        SurfaceVolume = x[SURF] * theLidProc->surface.voidFrac;
+        PaveVolume    = 0.0;
+        SoilVolume    = 0.0;
+        StorageVolume = x[STOR] * theLidProc->storage.voidFrac;
+        break;
+    }
+
     //... assign values to LID unit evaporation, infiltration & drain flow
     *lidEvap = SurfaceEvap + PaveEvap + SoilEvap + StorageEvap;
     *lidInfil = StorageExfil;
@@ -526,7 +582,7 @@ void roofFluxRates(double x[], double f[])
     SurfaceInfil = 0.0;
     if ( theLidProc->surface.alpha > 0.0 )
       SurfaceOutflow = getSurfaceOutflowRate(surfaceDepth);
-    else getSurfaceOverflowRate(&surfaceDepth);
+    else SurfaceOutflow = getSurfaceOverflowRate(&surfaceDepth);
     StorageDrain = MIN(theLidProc->drain.coeff/UCF(RAINFALL), SurfaceOutflow);
     SurfaceOutflow -= StorageDrain;
     f[SURF] = (SurfaceInflow - SurfaceEvap - StorageDrain - SurfaceOutflow);
@@ -1037,7 +1093,20 @@ void pavementFluxRates(double x[], double f[])
         SoilPerc = PavePerc;
         SurfaceInfil = MIN(SurfaceInfil,PavePerc); 
         maxRate = MAX(StorageVolume / Tstep + SoilPerc - StorageEvap, 0.0);
-	    StorageExfil = MIN(StorageExfil, maxRate); 
+        StorageExfil = MIN(StorageExfil, maxRate);
+
+        //... limit underdrain flow by volume above drain offset
+        if ( StorageDrain > 0.0 )
+        {
+            maxRate = -StorageExfil - StorageEvap;
+            if ( theLidProc->drain.offset <= storageDepth )
+            {
+                maxRate += (storageDepth - theLidProc->drain.offset) *
+                           storageVoidFrac / Tstep;
+            }
+            maxRate = MAX(maxRate, 0.0);
+            StorageDrain = MIN(StorageDrain, maxRate);
+        }
     }
 
     //... no adjoining layers are full
@@ -1085,7 +1154,8 @@ void pavementFluxRates(double x[], double f[])
     SurfaceOutflow = getSurfaceOutflowRate(surfaceDepth);
 
     //... compute overall layer flux rates
-    f[SURF] = SurfaceInflow - SurfaceEvap - SurfaceInfil - SurfaceOutflow;
+    f[SURF] = (SurfaceInflow - SurfaceEvap - SurfaceInfil - SurfaceOutflow) /
+              theLidProc->surface.voidFrac;
     f[PAVE] = (SurfaceInfil - PaveEvap - PavePerc) / paveVoidFrac;
     if ( theLidProc->soil.thickness > 0.0)
     {
@@ -1168,6 +1238,7 @@ void swaleFluxRates(double x[], double f[])
 
     //... infiltration rate to native soil in cfs
     StorageExfil = SurfaceInfil * surfArea;
+    StorageExfil = MIN(StorageExfil, MAX(0.0, surfInflow + volume/Tstep - SurfaceEvap));
 
     //... no surface outflow if depth below depression storage
     xDepth = depth - dStore;
@@ -1207,7 +1278,7 @@ void swaleFluxRates(double x[], double f[])
     SurfaceEvap /= lidArea;
     StorageExfil /= lidArea;
     SurfaceOutflow /= lidArea;
-    f[SURF] = dVdT / surfArea;
+    f[SURF] = dVdT / (surfArea * theLidProc->surface.voidFrac);
     f[SOIL] = 0.0;
     f[STOR] = 0.0;
 

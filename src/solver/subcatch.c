@@ -222,6 +222,8 @@ int subcatch_readSubareaParams(char* tok[], int ntoks)
         if ( ! getDouble(tok[i+1], &x[i])  || x[i] < 0.0 )
             return error_setInpError(ERR_NAME, tok[i+1]);
     }
+    if ( x[4] > 100.0 )
+        return error_setInpError(ERR_NUMBER, tok[5]);
 
     // --- check for valid runoff routing keyword
     m = findmatch(tok[6], RunoffRoutingWords);
@@ -311,7 +313,7 @@ int subcatch_readLanduseParams(char* tok[], int ntoks)
         m = project_findObject(LANDUSE, tok[k-1]);
         if ( m < 0 ) return error_setInpError(ERR_NAME, tok[k-1]);
         if ( k+1 > ntoks ) return error_setInpError(ERR_ITEMS, "");
-        if ( ! getDouble(tok[k], &f) )
+        if ( ! getDouble(tok[k], &f) || f < 0.0 || f > 100.0 )
             return error_setInpError(ERR_NUMBER, tok[k]);
 
         // --- store land use fraction in subcatch's landFactor property
@@ -351,7 +353,7 @@ int subcatch_readInitBuildup(char* tok[], int ntoks)
         m = project_findObject(POLLUT, tok[k-1]);
         if ( m < 0 ) return error_setInpError(ERR_NAME, tok[k-1]);
         if ( k+1 > ntoks ) return error_setInpError(ERR_ITEMS, "");
-        if ( ! getDouble(tok[k], &x) )
+        if ( ! getDouble(tok[k], &x) || x < 0.0 )
             return error_setInpError(ERR_NUMBER, tok[k]);
 
         // --- store loading in subcatch's initBuildup property
@@ -376,6 +378,24 @@ void  subcatch_validate(int j)
     // --- check for ambiguous outlet name
     if ( Subcatch[j].outNode >= 0 && Subcatch[j].outSubcatch >= 0 )
         report_writeErrorMsg(ERR_SUBCATCH_OUTLET, Subcatch[j].ID);
+
+    // --- check that total land use coverage does not exceed 100%
+    if ( Nobjects[LANDUSE] > 0 )
+    {
+        double landuseFrac = 0.0;
+        for (i = 0; i < Nobjects[LANDUSE]; i++)
+        {
+            landuseFrac += Subcatch[j].landFactor[i].fraction;
+        }
+        if ( landuseFrac > 1.001 )
+        {
+            char errMsg[MAXMSG + 1];
+            snprintf(errMsg, sizeof(errMsg),
+                     "(land use coverage exceeds 100%% for Subcatchment %s)",
+                     Subcatch[j].ID);
+            report_writeErrorMsg(ERR_NUMBER, errMsg);
+        }
+    }
 
     // --- validate subcatchment's groundwater component 
     gwater_validate(j);
@@ -973,7 +993,7 @@ double getSubareaRunoff(int j, int i, double area, double precip, double evap,
     // --- update total inflow, evaporation & infiltration volumes
     Vinflow += precip * area * tStep;
     Vevap += surfEvap * area * tStep;
-    if ( i == PERV ) Vpevap += Vevap;
+    if ( i == PERV ) Vpevap += surfEvap * area * tStep;
     Vinfil += infil * area * tStep;
 
     // --- assign adjusted runoff coeff. & storage to shared variables

@@ -271,13 +271,13 @@ void massbal_report()
 
     if ( Nobjects[SUBCATCH] > 0 )
     {
-        if ( massbal_getRunoffError() > MAX_RUNOFF_BALANCE_ERR ||
+        if ( fabs(massbal_getRunoffError()) > MAX_RUNOFF_BALANCE_ERR ||
              RptFlags.continuity == TRUE
            ) report_writeRunoffError(&RunoffTotals, TotalArea);
 
         if ( Nobjects[POLLUT] > 0 && !IgnoreQuality )
         {
-            if ( massbal_getLoadingError() > MAX_RUNOFF_BALANCE_ERR ||
+            if ( fabs(massbal_getLoadingError()) > MAX_RUNOFF_BALANCE_ERR ||
                  RptFlags.continuity == TRUE
                ) report_writeLoadingError(LoadingTotals);
         }
@@ -285,7 +285,7 @@ void massbal_report()
 
     if ( Nobjects[AQUIFER] > 0  && !IgnoreGwater )
     {
-        if ( massbal_getGwaterError() > MAX_RUNOFF_BALANCE_ERR ||
+        if ( fabs(massbal_getGwaterError()) > MAX_RUNOFF_BALANCE_ERR ||
              RptFlags.continuity == TRUE )
         {
             for ( j = 0; j < Nobjects[SUBCATCH]; j++ )
@@ -298,13 +298,13 @@ void massbal_report()
 
     if ( Nobjects[NODE] > 0 && !IgnoreRouting )
     {
-        if ( massbal_getFlowError(TRUE) > MAX_FLOW_BALANCE_ERR ||       // OWA EDIT - added isFinalStorage param to massbal_getFlowError
+        if ( fabs(massbal_getFlowError(TRUE)) > MAX_FLOW_BALANCE_ERR ||       // OWA EDIT - added isFinalStorage param to massbal_getFlowError
              RptFlags.continuity == TRUE
            ) report_writeFlowError(&FlowTotals);
     
         if ( Nobjects[POLLUT] > 0 && !IgnoreQuality )
         {
-            if ( massbal_getQualError() > MAX_FLOW_BALANCE_ERR ||
+            if ( fabs(massbal_getQualError()) > MAX_FLOW_BALANCE_ERR ||
                  RptFlags.continuity == TRUE
                ) report_writeQualError(QualTotals);
         }
@@ -790,7 +790,10 @@ double massbal_getLoadingError()
         {
             LoadingTotals[j].pctError = 100.0 * (loadIn / loadOut - 1.0);
         }
-        maxError = MAX(maxError, LoadingTotals[j].pctError);
+        if ( fabs(LoadingTotals[j].pctError) > fabs(maxError) )
+        {
+            maxError = LoadingTotals[j].pctError;
+        }
 
         // --- report total counts as log10
         if ( Pollut[j].units == COUNT )
@@ -1077,7 +1080,7 @@ int massbal_getRoutingTotal(TRoutingTotals **routingTotal)
     // Cumulative Seepage Loss
     (*routingTotal)->seepLoss *= UCF(VOLUME);
     // Continuity Error
-    (*routingTotal)->pctError;
+    (*routingTotal)->pctError = error;
 
     return 0;
 }
@@ -1090,32 +1093,33 @@ int massbal_getRunoffTotal(TRunoffTotals **runoffTotal)
 //
 {
     double error = massbal_getRunoffError();
+    double depthFactor = (TotalArea > 0.0) ? (UCF(RAINDEPTH) / TotalArea) : 0.0;
     memcpy(*runoffTotal, &RunoffTotals, sizeof(TRunoffTotals));
 
     // Cumulative Rainfall Depth
-    (*runoffTotal)->rainfall *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->rainfall *= depthFactor;
     // Cumulative Evaporation Volume
-    (*runoffTotal)->evap *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->evap *= depthFactor;
     // Cumulative Infiltration Volume
-    (*runoffTotal)->infil *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->infil *= depthFactor;
     // Cumulative Runoff Volume
-    (*runoffTotal)->runoff *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->runoff *= depthFactor;
     // Cumulative Runon Volume
-    (*runoffTotal)->runon *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->runon *= depthFactor;
     // Cumulative Drain Volume
-    (*runoffTotal)->drains *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->drains *= depthFactor;
     // Cumulative Snow Removed Volume
-    (*runoffTotal)->snowRemoved *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->snowRemoved *= depthFactor;
     // Initial Storage Volume
-    (*runoffTotal)->initStorage *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->initStorage *= depthFactor;
     // Final Storage Volume
-    (*runoffTotal)->finalStorage *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->finalStorage *= depthFactor;
     // Initial Snow Cover Volume
-    (*runoffTotal)->initSnowCover *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->initSnowCover *= depthFactor;
     // Final Snow Cover Volume
-    (*runoffTotal)->finalSnowCover *= (UCF(RAINDEPTH) / TotalArea);
+    (*runoffTotal)->finalSnowCover *= depthFactor;
     // Continuity Error
-    (*runoffTotal)->pctError;
+    (*runoffTotal)->pctError = error;
 
     return 0;
 }
@@ -1128,7 +1132,10 @@ int massbal_getNodeTotalInflow(int index, double *value)
 // Return: Error
 // Purpose: Used for ToolkitAPI to pull total Node Inflow.
 {
-	*value = NodeInflow[index] * UCF(VOLUME);
+    if ( value == NULL ) return ERR_API_PROPERTY_VALUE;
+    if ( index < 0 || index >= Nobjects[NODE] ) return ERR_API_OBJECT_INDEX;
+    if ( NodeInflow == NULL ) return ERR_API_NOT_STARTED;
+    *value = NodeInflow[index] * UCF(VOLUME);
 
     return 0;
 }
