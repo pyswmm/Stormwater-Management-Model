@@ -9,6 +9,7 @@
 //   Author:   L. Rossman
 //-----------------------------------------------------------------------------
 
+#include <limits.h>
 #include <stdlib.h>
 #include <math.h>
 #include "odesolve.h"
@@ -47,15 +48,21 @@ void rkck(double x, int n, double h, void (*derivs)(double, double*, double*));
 //-----------------------------------------------------------------------------
 int odesolve_open(int n)
 {
-    int n5 = n*5;
-    nmax  = 0;
+    int n5;
+    if ( n <= 0 || n > INT_MAX / 5 ) return 0;
+    odesolve_close();
+    n5    = n * 5;
     y     = (double *) calloc(n, sizeof(double));
     yscal = (double *) calloc(n, sizeof(double));
     dydx  = (double *) calloc(n, sizeof(double));
     yerr  = (double *) calloc(n, sizeof(double));
     ytemp = (double *) calloc(n, sizeof(double));
     ak    = (double *) calloc(n5, sizeof(double));
-    if ( !y || !yscal || !dydx || !yerr || !ytemp || !ak ) return 0;
+    if ( !y || !yscal || !dydx || !yerr || !ytemp || !ak )
+    {
+        odesolve_close();
+        return 0;
+    }
     nmax = n;
     return 1;
 }
@@ -97,16 +104,25 @@ int odesolve_integrate(double ystart[], int n, double x1, double x2,
     double hdid, hnext;
     double x = x1;
     double h = h1;
-    if (nmax < n) return 1;
-    for (i=0; i<n; i++) y[i] = ystart[i];
+    if ( n <= 0 || nmax < n || !ystart || !derivs ) return 1;
+    if ( !isfinite(x1) || !isfinite(x2) || !isfinite(h1) ||
+         !isfinite(eps) || eps <= 0.0 ) return 1;
+    for (i=0; i<n; i++)
+    {
+        if ( !isfinite(ystart[i]) ) return 2;
+        y[i] = ystart[i];
+    }
     for (nstp=1; nstp<=MAXSTP; nstp++)
     {
         derivs(x,y,dydx);
         for (i=0; i<n; i++)
+        {
             yscal[i] = fabs(y[i]) + fabs(dydx[i]*h) + TINY;
+            if ( !isfinite(dydx[i]) || !isfinite(yscal[i]) ) return 2;
+        }
         if ((x+h-x2)*(x+h-x1) > 0.0) h = x2 - x;
         errcode = rkqs(&x,n,h,eps,&hdid,&hnext,derivs);
-        if (errcode) break;
+        if (errcode) return errcode;
         if ((x-x2)*(x2-x1) >= 0.0)
         {
             for (i=0; i<n; i++) ystart[i] = y[i];
@@ -133,6 +149,8 @@ int rkqs(double* x, int n, double htry, double eps, double* hdid,
     double err, errmax, h, htemp, xnew, xold = *x;
 
     // --- set initial stepsize
+    if ( !isfinite(eps) || eps <= 0.0 || !isfinite(htry) || !isfinite(xold) )
+        return 2;
     h = htry;
     for (;;)
     {
@@ -143,15 +161,20 @@ int rkqs(double* x, int n, double htry, double eps, double* hdid,
         errmax = 0.0;
         for (i=0; i<n; i++)
         {
+            if ( !isfinite(ytemp[i]) || !isfinite(yerr[i]) ||
+                 !isfinite(yscal[i]) || yscal[i] <= 0.0 )
+                return 2;
             err = fabs(yerr[i]/yscal[i]);
+            if ( isnan(err) ) return 2;
             if (err > errmax) errmax = err;
         }
         errmax /= eps;
+        if ( isnan(errmax) ) return 2;
 
         // --- error too large; reduce stepsize & repeat
         if (errmax > 1.0)
         {
-            htemp = SAFETY*h*pow(errmax,PSHRNK);
+            htemp = isfinite(errmax) ? SAFETY*h*pow(errmax,PSHRNK) : 0.1*h;
             if (h >= 0)
             {
                 if (htemp > 0.1*h) h = htemp;
@@ -163,7 +186,7 @@ int rkqs(double* x, int n, double htry, double eps, double* hdid,
                 else h = 0.1*h;
             }
             xnew = xold + h;
-            if (xnew == xold) return 2;
+            if (!isfinite(xnew) || xnew == xold) return 2;
             continue;
         }
 
@@ -172,6 +195,7 @@ int rkqs(double* x, int n, double htry, double eps, double* hdid,
         {
             if (errmax > ERRCON) *hnext = SAFETY*h*pow(errmax,PGROW);
             else *hnext = 5.0*h;
+            if (!isfinite(*hnext)) return 2;
             *x += (*hdid=h);
             for (i=0; i<n; i++) y[i] = ytemp[i];
             return 0;

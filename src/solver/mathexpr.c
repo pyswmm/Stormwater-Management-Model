@@ -45,6 +45,7 @@
 #define _CRT_SECURE_NO_DEPRECATE
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdlib.h>
@@ -52,6 +53,7 @@
 #include "mathexpr.h"
 
 #define MAX_STACK_SIZE  1024
+#define MAX_PARSE_DEPTH 256
 
 //  Local declarations
 //--------------------
@@ -70,6 +72,7 @@ typedef struct TreeNode ExprTree;
 //----------------
 static int    Err;
 static int    Bc;
+static int    ParseDepth;
 static int    PrevLex, CurLex;
 static int    Len, Pos;
 static char   *S;
@@ -120,8 +123,8 @@ int  sametext(char *s1, char *s2)
 */
 {
    int i;
-   for (i=0; toupper(s1[i]) == toupper(s2[i]); i++)
-     if (!s1[i+1] && !s2[i+1]) return(1);
+   for (i = 0; toupper((unsigned char)s1[i]) == toupper((unsigned char)s2[i]); i++)
+     if (s1[i] == '\0') return(1);
    return(0);
 }
 
@@ -148,15 +151,16 @@ int isLetter(char c)
 
 void getToken()
 {
-    char c[] = " ";
+    int n = 0;
     Token[0] = '\0';
-    while ( Pos <= Len &&
+    while ( Pos < Len &&
         ( isLetter(S[Pos]) || isDigit(S[Pos]) ) )
     {
-        c[0] = S[Pos];
-        strcat(Token, c);
+        if ( n < (int)sizeof(Token) - 1 ) Token[n++] = S[Pos];
+        else Err = 1;
         Pos++;
     }
+    Token[n] = '\0';
     Pos--;
 }
 
@@ -187,17 +191,15 @@ int getVariable()
 
 double getNumber()
 {
-    char c[] = " ";
     char sNumber[255];
+    int  n = 0;
     int  errflag = 0;
-    int  decimalCount = 0;
 
     /* --- get whole number portion of number */
-    sNumber[0] = '\0';
     while (Pos < Len && isDigit(S[Pos]))
     {
-        c[0] = S[Pos];
-        strcat(sNumber, c);
+        if (n < (int)sizeof(sNumber) - 1) sNumber[n++] = S[Pos];
+        else errflag = 1;
         Pos++;
     }
 
@@ -206,14 +208,13 @@ double getNumber()
     {
         if (S[Pos] == '.')
         {
-            decimalCount++;
-            if (decimalCount > 1) Err = 1;
-            strcat(sNumber, ".");
+            if (n < (int)sizeof(sNumber) - 1) sNumber[n++] = '.';
+            else errflag = 1;
             Pos++;
             while (Pos < Len && isDigit(S[Pos]))
             {
-                c[0] = S[Pos];
-                strcat(sNumber, c);  
+                if (n < (int)sizeof(sNumber) - 1) sNumber[n++] = S[Pos];
+                else errflag = 1;
                 Pos++;
             }
         }
@@ -221,29 +222,35 @@ double getNumber()
         /* --- get exponent */
         if (Pos < Len && (S[Pos] == 'e' || S[Pos] == 'E'))
         {
-            strcat(sNumber, "E");  
+            if (n < (int)sizeof(sNumber) - 1) sNumber[n++] = 'E';
+            else errflag = 1;
             Pos++;
             if (Pos >= Len) errflag = 1;
             else
             {
                 if (S[Pos] == '-' || S[Pos] == '+')
                 {
-                    c[0] = S[Pos];
-                    strcat(sNumber, c);  
+                    if (n < (int)sizeof(sNumber) - 1) sNumber[n++] = S[Pos];
+                    else errflag = 1;
                     Pos++;
                 }
                 if (Pos >= Len || !isDigit(S[Pos])) errflag = 1;
                 else while ( Pos < Len && isDigit(S[Pos]))
                 {
-                    c[0] = S[Pos];
-                    strcat(sNumber, c);  
+                    if (n < (int)sizeof(sNumber) - 1) sNumber[n++] = S[Pos];
+                    else errflag = 1;
                     Pos++;
                 }
             }
         }
     }
+    sNumber[n] = '\0';
     Pos--;
-    if (errflag) return 0;
+    if (errflag)
+    {
+        Err = 1;
+        return 0.0;
+    }
     else return atof(sNumber);
 }
 
@@ -294,8 +301,11 @@ int getLex()
         if ( isLetter(S[Pos]) )
         {
             getToken();
-            n = getMathFunc();
-            if ( n == 0 ) n = getVariable();
+            if ( !Err )
+            {
+                n = getMathFunc();
+                if ( n == 0 ) n = getVariable();
+            }
         }
         else if ( S[Pos] == '.' || isDigit(S[Pos]) )
         {
@@ -332,14 +342,22 @@ ExprTree * newNode()
 ExprTree * getSingleOp(int *lex)
 {
     int opcode;
-    ExprTree *left;
+    ExprTree *left = NULL;
     ExprTree *node;
+
+    if ( Err || ParseDepth >= MAX_PARSE_DEPTH )
+    {
+        if ( !Err ) Err = 1;
+        return NULL;
+    }
+    ParseDepth++;
 
     /* --- open parenthesis, so continue to grow the tree */
     if ( *lex == 1 )
     {
         Bc++;
         left = getTree();
+        if ( Err ) goto fail;
     }
 
     else
@@ -348,7 +366,7 @@ ExprTree * getSingleOp(int *lex)
         if ( *lex < 7 || *lex == 9 || *lex > 30)
         {
             Err = 1;
-            return NULL;
+            goto fail;
         }
 
         opcode = *lex;
@@ -357,6 +375,7 @@ ExprTree * getSingleOp(int *lex)
         if ( *lex == 7 || *lex == 8 )
         {
             left = newNode();
+            if ( !left ) goto fail;
             left->opcode = opcode;
             if ( *lex == 7 ) left->fvalue = Fvalue;
             if ( *lex == 8 ) left->ivar = Ivar;
@@ -366,30 +385,42 @@ ExprTree * getSingleOp(int *lex)
         else
         {
             *lex = getLex();
-            if ( *lex != 1 )
+            if ( Err || *lex != 1 )
             {
-               Err = 1;
-               return NULL;
+                Err = 1;
+                goto fail;
             }
             Bc++;
             left = newNode();
-            left->left = getTree();
+            if ( !left ) goto fail;
             left->opcode = opcode;
+            left->left = getTree();
+            if ( Err ) goto fail;
         }
-    }   
+    }
     *lex = getLex();
+    if ( Err ) goto fail;
 
     /* --- exponentiation */
-	if (*lex == 31)
-	{
-		node = newNode();
-		node->left = left;
-		node->opcode = *lex;
-		*lex = getLex();
-		node->right = getSingleOp(lex);
-		left = node;
+    if (*lex == 31)
+    {
+        node = newNode();
+        if ( !node ) goto fail;
+        node->left = left;
+        node->opcode = *lex;
+        left = node;
+        *lex = getLex();
+        if ( Err ) goto fail;
+        node->right = getSingleOp(lex);
+        if ( Err ) goto fail;
     }
+    ParseDepth--;
     return left;
+
+fail:
+    deleteTree(left);
+    ParseDepth--;
+    return NULL;
 }
 
 //=============================================================================
@@ -397,29 +428,46 @@ ExprTree * getSingleOp(int *lex)
 ExprTree * getOp(int *lex)
 {
     int opcode;
-    ExprTree *left;
-    ExprTree *right;
+    ExprTree *left = NULL;
+    ExprTree *right = NULL;
     ExprTree *node;
     int neg = 0;
 
     *lex = getLex();
+    if ( Err ) return NULL;
     if (PrevLex == 0 || PrevLex == 1)
     {
         if ( *lex == 4 )
         {
             neg = 1;
             *lex = getLex();
+            if ( Err ) return NULL;
         }
-        else if ( *lex == 3) *lex = getLex();
+        else if ( *lex == 3 )
+        {
+            *lex = getLex();
+            if ( Err ) return NULL;
+        }
     }
     left = getSingleOp(lex);
+    if ( Err ) goto fail;
     while ( *lex == 5 || *lex == 6)
     {
         opcode = *lex;
         *lex = getLex();
+        if ( Err ) goto fail;
         right = getSingleOp(lex);
+        if ( Err )
+        {
+            deleteTree(right);
+            goto fail;
+        }
         node = newNode();
-        if (Err) return NULL;
+        if ( !node )
+        {
+            deleteTree(right);
+            goto fail;
+        }
         node->left = left;
         node->right = right;
         node->opcode = opcode;
@@ -428,13 +476,17 @@ ExprTree * getOp(int *lex)
     if ( neg )
     {
         node = newNode();
-        if (Err) return NULL;
+        if ( !node ) goto fail;
         node->left = left;
         node->right = NULL;
         node->opcode = 9;
         left = node;
     }
     return left;
+
+fail:
+    deleteTree(left);
+    return NULL;
 }
 
 //=============================================================================
@@ -443,11 +495,19 @@ ExprTree * getTree()
 {
     int      lex;
     int      opcode;
-    ExprTree *left;
-    ExprTree *right;
+    ExprTree *left = NULL;
+    ExprTree *right = NULL;
     ExprTree *node;
 
+    if ( Err || ParseDepth >= MAX_PARSE_DEPTH )
+    {
+        if ( !Err ) Err = 1;
+        return NULL;
+    }
+    ParseDepth++;
+
     left = getOp(&lex);
+    if ( Err ) goto fail;
     for (;;)
     {
         if ( lex == 0 || lex == 2 )
@@ -464,14 +524,30 @@ ExprTree * getTree()
 
         opcode = lex;
         right = getOp(&lex);
+        if ( Err )
+        {
+            deleteTree(right);
+            break;
+        }
         node = newNode();
-        if (Err) break;
+        if ( !node )
+        {
+            deleteTree(right);
+            break;
+        }
         node->left = left;
         node->right = right;
         node->opcode = opcode;
         left = node;
-    } 
+    }
+    if ( Err ) goto fail;
+    ParseDepth--;
     return left;
+
+fail:
+    deleteTree(left);
+    ParseDepth--;
+    return NULL;
 }
 
 //=============================================================================
@@ -479,32 +555,80 @@ ExprTree * getTree()
 void traverseTree(ExprTree *tree, MathExpr **expr)
 // Converts binary tree to linked list (postfix format)
 {
-    MathExpr *node;
-    if ( tree == NULL) return;
-    traverseTree(tree->left,  expr);
-    traverseTree(tree->right, expr);
-    node = (MathExpr *) malloc(sizeof(MathExpr));
-    if (node)
+    ExprTree **stack = NULL;
+    ExprTree *cur = tree;
+    ExprTree *lastVisited = NULL;
+    size_t cap = 0;
+    size_t top = 0;
+
+    while ( cur != NULL || top > 0 )
     {
-        node->fvalue = tree->fvalue;
-        node->opcode = tree->opcode;
-        node->ivar = tree->ivar;
-        node->next = NULL;
-        node->prev = (*expr);
+        if ( cur != NULL )
+        {
+            if ( top == cap )
+            {
+                size_t newCap = (cap == 0) ? 64 : cap * 2;
+                ExprTree **tmp = (ExprTree **) realloc(stack, newCap * sizeof(ExprTree *));
+                if ( !tmp )
+                {
+                    Err = 2;
+                    break;
+                }
+                stack = tmp;
+                cap = newCap;
+            }
+            stack[top++] = cur;
+            cur = cur->left;
+        }
+        else
+        {
+            ExprTree *peek = stack[top - 1];
+            if ( peek->right != NULL && lastVisited != peek->right )
+            {
+                cur = peek->right;
+            }
+            else
+            {
+                MathExpr *node = (MathExpr *) malloc(sizeof(MathExpr));
+                if ( !node )
+                {
+                    Err = 2;
+                    break;
+                }
+                node->fvalue = peek->fvalue;
+                node->opcode = peek->opcode;
+                node->ivar = peek->ivar;
+                node->next = NULL;
+                node->prev = (*expr);
+                if ( *expr ) (*expr)->next = node;
+                (*expr) = node;
+                lastVisited = peek;
+                top--;
+            }
+        }
     }
-    if (*expr) (*expr)->next = node;
-    (*expr) = node;
+    free(stack);
 }
 
 //=============================================================================
 
 void deleteTree(ExprTree *tree)
 {
-    if (tree)
+    while ( tree != NULL )
     {
-        if (tree->left)  deleteTree(tree->left);
-        if (tree->right) deleteTree(tree->right);
-        free(tree);
+        if ( tree->left != NULL )
+        {
+            ExprTree *left = tree->left;
+            tree->left = left->right;
+            left->right = tree;
+            tree = left;
+        }
+        else
+        {
+            ExprTree *right = tree->right;
+            free(tree);
+            tree = right;
+        }
     }
 }
 
@@ -528,43 +652,45 @@ double mathexpr_eval(MathExpr *expr, double (*getVariableValue) (int))
     ExprStack[0] = 0.0;
     while(node != NULL && stackindex >= 0)
     {
+	if (node->opcode >= 9 && node->opcode <= 28 && stackindex < 1) return 0.0;
 	switch (node->opcode)
 	{
 	    case 3:
+		if (stackindex < 2) return 0.0;
  		r1 = ExprStack[stackindex];
 		stackindex--;
-                if (stackindex < 0) break;
 		r2 = ExprStack[stackindex];
 		ExprStack[stackindex] = r2 + r1;
 		break;
 
             case 4:  
+		if (stackindex < 2) return 0.0;
                 r1 = ExprStack[stackindex];
 		stackindex--;
-                if (stackindex < 0) break;
 		r2 = ExprStack[stackindex];
 		ExprStack[stackindex] = r2 - r1;
 		break;
 
             case 5:  
+		if (stackindex < 2) return 0.0;
                 r1 = ExprStack[stackindex];
 		stackindex--;
-                if (stackindex < 0) break;
 		r2 = ExprStack[stackindex];
 		ExprStack[stackindex] = r2 * r1;
 		break;
 
             case 6:  
+		if (stackindex < 2) return 0.0;
 		r1 = ExprStack[stackindex];
 		stackindex--;
-                if (stackindex < 0) break;
                 r2 = ExprStack[stackindex];
-		ExprStack[stackindex] = r2 / r1;
+		if (r1 == 0.0) ExprStack[stackindex] = 0.0;
+		else ExprStack[stackindex] = r2 / r1;
 		break;				
 
             case 7:  
+		if (stackindex + 1 >= MAX_STACK_SIZE) return 0.0;
 		stackindex++;
-                if (stackindex >= MAX_STACK_SIZE) break;
 		ExprStack[stackindex] = node->fvalue;
 		break;
 
@@ -574,8 +700,8 @@ double mathexpr_eval(MathExpr *expr, double (*getVariableValue) (int))
                     r1 = getVariableValue(node->ivar);
                 }
                 else r1 = 0.0;
+		if (stackindex + 1 >= MAX_STACK_SIZE) return 0.0;
 		stackindex++;
-                if (stackindex >= MAX_STACK_SIZE) break;
                 ExprStack[stackindex] = r1;
 		break;
 
@@ -603,8 +729,12 @@ double mathexpr_eval(MathExpr *expr, double (*getVariableValue) (int))
 
             case 13: 
 		r1 = ExprStack[stackindex];
-		if (r1 == 0.0) r2 = 0.0;
-		else r2 = 1.0/tan( r1 );    
+		if (!isfinite(r1) || r1 == 0.0) r2 = 0.0;
+		else
+		{
+		    double t = tan(r1);
+		    r2 = (t == 0.0 || !isfinite(t)) ? 0.0 : 1.0 / t;
+		}
 		ExprStack[stackindex] = r2;
 		break;
 
@@ -624,14 +754,14 @@ double mathexpr_eval(MathExpr *expr, double (*getVariableValue) (int))
 
             case 16: 
 		r1 = ExprStack[stackindex];
-		if (r1 < 0.0) r2 = 0.0;
+		if (!isfinite(r1) || r1 < 0.0) r2 = 0.0;
 		else r2 = sqrt( r1 );     
 		ExprStack[stackindex] = r2;
 		break;
 
             case 17: 
 		r1 = ExprStack[stackindex];
-		if (r1 <= 0) r2 = 0.0;
+		if (!isfinite(r1) || r1 <= 0.0) r2 = 0.0;
 		else r2 = log(r1);
 		ExprStack[stackindex] = r2;
 		break;
@@ -644,13 +774,15 @@ double mathexpr_eval(MathExpr *expr, double (*getVariableValue) (int))
 
             case 19: 
 		r1 = ExprStack[stackindex];
-		r2 = asin( r1 );
+		if (!isfinite(r1) || r1 < -1.0 || r1 > 1.0) r2 = 0.0;
+		else r2 = asin( r1 );
 		ExprStack[stackindex] = r2;
 		break;
 
             case 20: 
 		r1 = ExprStack[stackindex];
-		r2 = acos( r1 );      
+		if (!isfinite(r1) || r1 < -1.0 || r1 > 1.0) r2 = 0.0;
+		else r2 = acos( r1 );      
 		ExprStack[stackindex] = r2;
 		break;
 
@@ -680,34 +812,46 @@ double mathexpr_eval(MathExpr *expr, double (*getVariableValue) (int))
 
             case 25: 
 		r1 = ExprStack[stackindex];
-		r2 = (exp(r1)-exp(-r1))/(exp(r1)+exp(-r1));
+		if (!isfinite(r1)) r2 = 0.0;
+		else if (r1 > 20.0) r2 = 1.0;
+		else if (r1 < -20.0) r2 = -1.0;
+		else r2 = (exp(r1)-exp(-r1))/(exp(r1)+exp(-r1));
 		ExprStack[stackindex] = r2;
 		break;
 
             case 26: 
 		r1 = ExprStack[stackindex];
-		r2 = (exp(r1)+exp(-r1))/(exp(r1)-exp(-r1));
+		if (!isfinite(r1) || r1 == 0.0) r2 = 0.0;
+		else if (r1 > 20.0) r2 = 1.0;
+		else if (r1 < -20.0) r2 = -1.0;
+		else
+		{
+		    double e1 = exp(r1);
+		    double e2 = exp(-r1);
+		    double denom = e1 - e2;
+		    r2 = (denom == 0.0) ? 0.0 : (e1 + e2) / denom;
+		}
 		ExprStack[stackindex] = r2;
 		break;
 
             case 27: 
 		r1 = ExprStack[stackindex];
-		if (r1 == 0.0) r2 = 0.0;
+		if (!isfinite(r1) || r1 <= 0.0) r2 = 0.0;
 		else r2 = log10( r1 );     
 		ExprStack[stackindex] = r2;
 		break;
 
             case 28:
  		r1 = ExprStack[stackindex];
-		if (r1 <= 0.0) r2 = 0.0;
+		if (!isfinite(r1) || r1 <= 0.0) r2 = 0.0;
 		else           r2 = 1.0;
 		ExprStack[stackindex] = r2;
 		break;
                
             case 31: 
+		if (stackindex < 2) return 0.0;
 		r1 = ExprStack[stackindex];
                 stackindex--;
-                if (stackindex < 0) break;
                 r2 = ExprStack[stackindex];
 		if (r2 <= 0.0) r2 = 0.0;
 		else r2 = pow(r2, r1);
@@ -721,8 +865,8 @@ double mathexpr_eval(MathExpr *expr, double (*getVariableValue) (int))
     else
         r1 = 0.0;
 
-    // Set result to 0 if it is NaN due to an illegal math op
-    if ( r1 != r1 ) r1 = 0.0;
+    // Set result to 0 if it is NaN or infinite due to an illegal math op
+    if ( !isfinite(r1) ) r1 = 0.0;
 
     return r1;
 }
@@ -734,8 +878,13 @@ double mathexpr_eval(MathExpr *expr, double (*getVariableValue) (int))
 
 void mathexpr_delete(MathExpr *expr)
 {
-    if (expr) mathexpr_delete(expr->next);
-    free(expr);
+    MathExpr *next;
+    while (expr)
+    {
+        next = expr->next;
+        free(expr);
+        expr = next;
+    }
 }
 
 //=============================================================================
@@ -745,12 +894,17 @@ MathExpr * mathexpr_create(char *formula, int (*getVar) (char *))
     ExprTree *tree;
     MathExpr *expr = NULL;
     MathExpr *result = NULL;
+    size_t len;
+    if (formula == NULL) return NULL;
+    len = strlen(formula);
+    if (len > INT_MAX) return NULL;
     getVariableIndex = getVar;
     Err = 0;
+    ParseDepth = 0;
     PrevLex = 0;
     CurLex = 0;
     S = formula;
-    Len = (int)strlen(S);
+    Len = (int)len;
     Pos = 0;
     Bc = 0;
     tree = getTree();
@@ -761,6 +915,11 @@ MathExpr * mathexpr_create(char *formula, int (*getVar) (char *))
         {
             result = expr;
             expr = expr->prev;
+        }
+        if (Err != 0)
+        {
+            mathexpr_delete(result);
+            result = NULL;
         }
     }
     deleteTree(tree);

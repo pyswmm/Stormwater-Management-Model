@@ -16,6 +16,7 @@
 //-----------------------------------------------------------------------------
 
 
+#include <limits.h>
 #include <stdlib.h>
 #include "mempool.h"
 
@@ -61,21 +62,26 @@ static alloc_root_t *root;
 **  Private routine to allocate a header and memory block.
 */
 
-static alloc_hdr_t *AllocHdr(void);
-                
-static alloc_hdr_t * AllocHdr()
+static alloc_hdr_t *AllocHdrSize(size_t blockSize);
+
+static alloc_hdr_t * AllocHdrSize(size_t blockSize)
 {
     alloc_hdr_t     *hdr;
     char            *block;
 
-    block = (char *) malloc(ALLOC_BLOCK_SIZE);
+    if (blockSize == 0) return(NULL);
+    block = (char *) malloc(blockSize);
+    if (block == NULL) return(NULL);
     hdr   = (alloc_hdr_t *) malloc(sizeof(alloc_hdr_t));
-
-    if (hdr == NULL || block == NULL) return(NULL);
+    if (hdr == NULL)
+    {
+        free(block);
+        return(NULL);
+    }
     hdr->block = block;
     hdr->free  = block;
     hdr->next  = NULL;
-    hdr->end   = block + ALLOC_BLOCK_SIZE;
+    hdr->end   = block + blockSize;
 
     return(hdr);
 }
@@ -90,14 +96,24 @@ static alloc_hdr_t * AllocHdr()
 
 alloc_handle_t * AllocInit()
 {
-    alloc_handle_t *newpool;
+    alloc_root_t *newroot;
 
-    root = (alloc_root_t *) malloc(sizeof(alloc_root_t));
-    if (root == NULL) return(NULL);
-    if ( (root->first = AllocHdr()) == NULL) return(NULL);
-    root->current = root->first;
-    newpool = (alloc_handle_t *) root;
-    return(newpool);
+    newroot = (alloc_root_t *) calloc(1, sizeof(alloc_root_t));
+    if (newroot == NULL)
+    {
+        root = NULL;
+        return(NULL);
+    }
+    newroot->first = AllocHdrSize(ALLOC_BLOCK_SIZE);
+    if (newroot->first == NULL)
+    {
+        free(newroot);
+        root = NULL;
+        return(NULL);
+    }
+    newroot->current = newroot->first;
+    root = newroot;
+    return((alloc_handle_t *) newroot);
 }
 
 
@@ -110,44 +126,46 @@ alloc_handle_t * AllocInit()
 
 char * Alloc(long size)
 {
-    alloc_hdr_t  *hdr = root->current;
+    alloc_hdr_t  *hdr, *next, *newhdr;
     char         *ptr;
+    size_t        aligned, blockSize;
+    const long    align = 8;
 
-    /*
-    **  Align to 4 byte boundary - should be ok for most machines.
-    **  Change this if your machine has weird alignment requirements.
-    */
-    size = (size + 3) & 0xfffffffc;
+    if (root == NULL || root->current == NULL) return(NULL);
+    if (size <= 0 || size > LONG_MAX - (align - 1)) return(NULL);
 
-    ptr = hdr->free;
-    hdr->free += size;
+    /* Align to 8 byte boundary. */
+    aligned = (size_t)((size + (align - 1)) & ~(long)(align - 1));
 
-    /* Check if the current block is exhausted. */
+    hdr = root->current;
 
-    if (hdr->free >= hdr->end)
+    /* Check if the current block has enough remaining space. */
+    if (aligned > (size_t)(hdr->end - hdr->free))
     {
-        /* Is the next block already allocated? */
-
-        if (hdr->next != NULL)
+        /* Re-use next block only if it is large enough. */
+        next = hdr->next;
+        if (next != NULL && aligned <= (size_t)(next->end - next->block))
         {
-            /* re-use block */
-            hdr->next->free = hdr->next->block;
-            root->current = hdr->next;
+            next->free = next->block;
+            root->current = next;
         }
         else
         {
-            /* extend the pool with a new block */
-            if ( (hdr->next = AllocHdr()) == NULL) return(NULL);
-            root->current = hdr->next;
+            /* Extend the pool with a new block (dedicated if > default). */
+            blockSize = (aligned > ALLOC_BLOCK_SIZE) ? aligned : ALLOC_BLOCK_SIZE;
+            newhdr = AllocHdrSize(blockSize);
+            if (newhdr == NULL) return(NULL);
+            newhdr->next = next;
+            hdr->next = newhdr;
+            root->current = newhdr;
         }
-
-        /* set ptr to the first location in the next block */
-        ptr = root->current->free;
-        root->current->free += size;
+        hdr = root->current;
     }
 
-    /* Return pointer to allocated memory. */
+    ptr = hdr->free;
+    hdr->free += aligned;
 
+    /* Return pointer to allocated memory. */
     return(ptr);
 }
 
@@ -175,6 +193,7 @@ alloc_handle_t * AllocSetPool(alloc_handle_t *newpool)
 
 void  AllocReset()
 {
+    if (root == NULL || root->first == NULL) return;
     root->current = root->first;
     root->current->free = root->current->block;
 }
@@ -189,8 +208,10 @@ void  AllocReset()
 
 void  AllocFreePool()
 {
-    alloc_hdr_t  *tmp,
-                 *hdr = root->first;
+    alloc_hdr_t  *tmp, *hdr;
+
+    if (root == NULL) return;
+    hdr = root->first;
 
     while (hdr != NULL)
     {

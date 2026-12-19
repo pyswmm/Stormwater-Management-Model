@@ -37,48 +37,80 @@ int findroot_Newton(double x1, double x2, double* rts, double xacc,
 //    switched in the call to Newton.
 //
 {
-    int j, n = 0;
-    double df, dx, dxold, f, x;
-    double temp, xhi, xlo;
+    int j, n = 0, bisect;
+    double df, dx, dxold, f, x, lastX;
+    double temp, xhi, xlo, t1, t2, prod, ndx, nx;
+
+    if ( !rts || !func || !isfinite(x1) || !isfinite(x2) || !isfinite(*rts) )
+        return 0;
 
     // Initialize the "stepsize before last" and the last step.
     x = *rts;
+    lastX = x;
     xlo = x1;
     xhi = x2;
     dxold = fabs(x2-x1);
     dx = dxold;
     func(x, &f, &df, p);
     n++;
+    if ( !isfinite(f) || !isfinite(df) ) return 0;
 
     // Loop over allowed iterations.
     for (j=1; j<=MAXIT; j++)
     {
-        // Bisect if Newton out of range or not decreasing fast enough.
-        if ( ( ( (x-xhi)*df-f)*((x-xlo)*df-f) >= 0.0
-        || (fabs(2.0*f) > fabs(dxold*df) ) ) )
+        lastX = x;
+        // Bisect if Newton out of range, derivative unusable, or not decreasing fast enough.
+        t1 = (x - xhi) * df - f;
+        t2 = (x - xlo) * df - f;
+        prod = t1 * t2;
+        bisect = ( df == 0.0
+                || !isfinite(t1)
+                || !isfinite(t2)
+                || !isfinite(prod)
+                || prod >= 0.0
+                || !isfinite(2.0*f)
+                || !isfinite(dxold*df)
+                || (fabs(2.0*f) > fabs(dxold*df)) );
+
+        if ( !bisect )
         {
-            dxold = dx;
-            dx = 0.5*(xhi-xlo);
-            x = xlo + dx;
-            if ( xlo == x ) break;
+            ndx = f / df;
+            nx = x - ndx;
+            if ( !isfinite(ndx) || !isfinite(nx) ) bisect = 1;
+            else
+            {
+                dxold = dx;
+                dx = ndx;
+                temp = x;
+                x = nx;
+                if ( temp == x ) break;
+            }
         }
 
-        // Newton step acceptable. Take it.
-        else
+        if ( bisect )
         {
             dxold = dx;
-            dx = f/df;
-            temp = x;
-            x -= dx;
-            if ( temp == x ) break;
+            dx = 0.5 * (xhi - xlo);
+            x = xlo + dx;
+            if ( !isfinite(dx) || !isfinite(x) )
+            {
+                *rts = lastX;
+                return 0;
+            }
+            if ( xlo == x ) break;
         }
 
         // Convergence criterion.
         if ( fabs(dx) < xacc ) break;
- 
+
         // Evaluate function. Maintain bracket on the root.
         func(x, &f, &df, p);
         n++;
+        if ( !isfinite(f) || !isfinite(df) )
+        {
+            *rts = lastX;
+            return 0;
+        }
         if ( f < 0.0 ) xlo = x;
         else           xhi = x;
     }
@@ -92,10 +124,13 @@ double findroot_Ridder(double x1, double x2, double xacc,
 	double (*func)(double, void* p), void* p)
 {
     int j;
-    double ans, fhi, flo, fm, fnew, s, xhi, xlo, xm, xnew;
+    double ans, prevAns, fhi, flo, fm, fnew, s, xhi, xlo, xm, xnew;
+    double fscale, sm, slo, shi, disc;
 
+    if ( !func || !isfinite(x1) || !isfinite(x2) ) return -1.e20;
     flo = func(x1, p);
     fhi = func(x2, p);
+    if ( !isfinite(flo) || !isfinite(fhi) ) return -1.e20;
     if ( flo == 0.0 ) return x1;
     if ( fhi == 0.0 ) return x2;
     ans = 0.5*(x1+x2);
@@ -106,12 +141,34 @@ double findroot_Ridder(double x1, double x2, double xacc,
         for (j=1; j<=MAXIT; j++) {
             xm = 0.5*(xlo + xhi);
             fm = func(xm, p);
-            s = sqrt( fm*fm - flo*fhi );
-            if (s == 0.0) return ans;
-            xnew = xm + (xm-xlo)*( (flo >= fhi ? 1.0 : -1.0)*fm/s );
+            if ( !isfinite(fm) ) return ans;
+            if ( fm == 0.0 ) return xm;
+            fscale = fmax(fabs(fm), fmax(fabs(flo), fabs(fhi)));
+            if ( fscale == 0.0 || !isfinite(fscale) ) return ans;
+            disc = (fscale <= 1.0e100 && fscale >= 1.0e-100) ? (fm*fm - flo*fhi) : 0.0;
+            if ( disc > 0.0 && isfinite(disc) )
+            {
+                s = sqrt(disc);
+                xnew = xm + (xm-xlo)*( (flo >= fhi ? 1.0 : -1.0)*fm/s );
+            }
+            else
+            {
+                sm = fm / fscale;
+                slo = flo / fscale;
+                shi = fhi / fscale;
+                disc = sm*sm - slo*shi;
+                if ( !isfinite(disc) || disc <= 0.0 ) return ans;
+                s = sqrt(disc);
+                if ( s == 0.0 || !isfinite(s) ) return ans;
+                xnew = xm + (xm-xlo)*( (flo >= fhi ? 1.0 : -1.0)*sm/s );
+            }
+            if ( !isfinite(xnew) ) return ans;
             if ( fabs(xnew - ans) <= xacc ) break;
+            prevAns = ans;
             ans = xnew;
             fnew = func(ans, p);
+            if ( !isfinite(fnew) ) return prevAns;
+            if ( fnew == 0.0 ) return ans;
             if ( SIGN(fm, fnew) != fm)
             {
                 xlo = xm;
