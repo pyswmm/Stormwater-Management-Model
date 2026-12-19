@@ -32,6 +32,7 @@
 //-----------------------------------------------------------------------------
 static int    Ntransects;              // total number of transects
 static int    Nstations;               // number of stations in current transect
+static int    ActiveTransect;          // index of transect currently being read
 static double  Station[MAXSTATION+1];  // x-coordinate of each station
 static double  Elev[MAXSTATION+1];     // elevation of each station
 static double  Nleft;                  // Manning's n for left overbank
@@ -82,6 +83,7 @@ int transect_create(int n)
     Nleft = 0.0;
     Nright = 0.0;
     Nstations = 0;
+    ActiveTransect = -1;
     return 0;
 }
 
@@ -159,6 +161,11 @@ int transect_readParams(int* count, char* tok[], int ntoks)
             if ( ! getDouble(tok[i], &x[i]) )
                 return error_setInpError(ERR_NUMBER, tok[i]);
         }
+        if ( x[7] < 0.0 )
+            return error_setInpError(ERR_NUMBER, tok[7]);
+
+        // --- finish processing the previous transect if no NC line intervened
+        transect_validate(index - 1);
 
         // --- update total transect count
         *count = index + 1;
@@ -203,7 +210,8 @@ void  transect_validate(int j)
     double oldNchannel = Nchannel;
 
     // --- check for valid transect data
-    if ( j < 0 || j >= Ntransects ) return;
+    if ( j < 0 || j >= Ntransects || j != ActiveTransect ) return;
+    ActiveTransect = -1;
     if ( Nstations < 2 ) 
     {
         report_writeErrorMsg(ERR_TRANSECT_TOO_FEW, Transect[j].ID);
@@ -240,7 +248,14 @@ void  transect_validate(int j)
     }
     if ( ymin >= ymax )
     {
+        Nchannel = oldNchannel;
         report_writeErrorMsg(ERR_TRANSECT_NO_DEPTH, Transect[j].ID);
+        return;
+    }
+    if ( Station[Nstations] <= Station[1] )
+    {
+        Nchannel = oldNchannel;
+        report_writeErrorMsg(ERR_TRANSECT_SEQUENCE, Transect[j].ID);
         return;
     }
 
@@ -255,7 +270,8 @@ void  transect_validate(int j)
     Transect[j].nTbl = N_TRANSECT_TBL;
     createTables(&Transect[j], ymin, ymax);
 
-    // --- save unadjusted main channel roughness 
+    // --- restore and save unadjusted main channel roughness
+    Nchannel = oldNchannel;
     Transect[j].roughness = oldNchannel;
 }
 
@@ -295,6 +311,8 @@ void createTables(TTransect *transect, double ymin, double ymax)
     transect->aFull = transect->areaTbl[nLast];
     transect->rFull = transect->hradTbl[nLast];
     transect->wMax = transect->widthTbl[nLast];
+    if ( transect->aFull <= 0.0 || transect->rFull <= 0.0 ||
+         transect->wMax <= 0.0 ) return;
 
     for (i = 1; i <= nLast; i++)
     {
@@ -341,6 +359,7 @@ int  setParams(int j, char* id, double x[])
 //
 {
     if ( j < 0 || j >= Ntransects ) return ERR_NUMBER;
+    if ( x[7] < 0.0 ) return ERR_NUMBER;
     Transect[j].ID = id;                         // ID name
     Xleftbank = x[3] / UCF(LENGTH);              // left overbank location
     Xrightbank = x[4] / UCF(LENGTH);             // right overbank location
@@ -352,6 +371,7 @@ int  setParams(int j, char* id, double x[])
     Xrightbank *= Xfactor;                       // adjusted right bank
     Yfactor = x[9] / UCF(LENGTH);                // elevation offset
     Nstations = 0;
+    ActiveTransect = j;
     return 0;
 }
 

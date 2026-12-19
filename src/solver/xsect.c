@@ -195,6 +195,7 @@ static double getAcircular(double psi);
 static double getThetaOfAlpha(double alpha);
 static double getThetaOfPsi(double psi);
 
+static int    getShapeIndex(TXsect *xsect);
 static double getQcritical(double yc, void* p);
 static double getYcritEnum(TXsect* xsect, double q, double y0);
 static double getYcritRidder(TXsect* xsect, double q, double y0);
@@ -263,7 +264,7 @@ int xsect_setParams(TXsect *xsect, int type, double p[], double ucf)
         break;
 
     case FILLED_CIRCULAR:
-        if ( p[1] >= p[0] ) return FALSE;
+        if ( p[1] < 0.0 || p[1] >= p[0] ) return FALSE;
 
         // --- initially compute full values for unfilled pipe
         xsect->yFull = p[0]/ucf;
@@ -661,6 +662,24 @@ void xsect_setStreetXsectParams(TXsect *xsect)
 
 //=============================================================================
 
+static int getShapeIndex(TXsect *xsect)
+//
+//  Input:   xsect = ptr. to a custom cross section data structure
+//  Output:  returns Shape[] index, or -1 if curve is not a valid shape curve
+//  Purpose: validates the Shape[] index referenced by a custom cross section.
+//
+{
+    int ci = xsect->transect;
+    int index;
+    if ( ci < 0 || ci >= Nobjects[CURVE] ) return -1;
+    if ( Curve[ci].curveType != SHAPE_CURVE ) return -1;
+    index = Curve[ci].refersTo;
+    if ( index < 0 || index >= Nobjects[SHAPE] ) return -1;
+    return index;
+}
+
+//=============================================================================
+
 void xsect_setCustomXsectParams(TXsect *xsect)
 //
 //  Input:   xsect = ptr. to a cross section data structure
@@ -668,11 +687,14 @@ void xsect_setCustomXsectParams(TXsect *xsect)
 //  Purpose: assigns parameters to a custom-shaped cross section.
 //
 {
-    int     index = Curve[xsect->transect].refersTo;
+    int     index = getShapeIndex(xsect);
     double  yFull = xsect->yFull;
     int     i, iMax;
     double  wMax;
-    double* wTbl = Shape[index].widthTbl;
+    double* wTbl;
+
+    if ( index < 0 ) return;
+    wTbl = Shape[index].widthTbl;
 
     xsect->wMax  = Shape[index].wMax * yFull;
     xsect->aFull = Shape[index].aFull * yFull * yFull;
@@ -819,8 +841,12 @@ double xsect_getYofA(TXsect *xsect, double a)
             Transect[xsect->transect].areaTbl, N_TRANSECT_TBL);
 
       case CUSTOM:
+      {
+        int index = getShapeIndex(xsect);
+        if ( index < 0 ) return 0.0;
         return xsect->yFull * invLookup(alpha,
-            Shape[Curve[xsect->transect].refersTo].areaTbl, N_SHAPE_TBL);
+            Shape[index].areaTbl, N_SHAPE_TBL);
+      }
 
       case STREET_XSECT:
         return xsect->yFull * invLookup(alpha,
@@ -908,8 +934,12 @@ double xsect_getAofY(TXsect *xsect, double y)
             Transect[xsect->transect].areaTbl, N_TRANSECT_TBL);
 
       case CUSTOM:
+      {
+        int index = getShapeIndex(xsect);
+        if ( index < 0 ) return 0.0;
         return xsect->aFull * lookup(yNorm,
-            Shape[Curve[xsect->transect].refersTo].areaTbl, N_SHAPE_TBL);
+            Shape[index].areaTbl, N_SHAPE_TBL);
+      }
 
       case STREET_XSECT:
           return xsect->aFull * lookup(yNorm,
@@ -994,8 +1024,12 @@ double xsect_getWofY(TXsect *xsect, double y)
             Transect[xsect->transect].widthTbl, N_TRANSECT_TBL);
 
       case CUSTOM:
+      {
+        int index = getShapeIndex(xsect);
+        if ( index < 0 ) return 0.0;
         return xsect->wMax * lookup(yNorm,
-            Shape[Curve[xsect->transect].refersTo].widthTbl, N_SHAPE_TBL);
+            Shape[index].widthTbl, N_SHAPE_TBL);
+      }
 
       case STREET_XSECT:
           return xsect->wMax * lookup(yNorm,
@@ -1071,8 +1105,12 @@ double xsect_getRofY(TXsect *xsect, double y)
             Transect[xsect->transect].hradTbl, N_TRANSECT_TBL);
 
       case CUSTOM:
+      {
+        int index = getShapeIndex(xsect);
+        if ( index < 0 ) return 0.0;
         return xsect->rFull * lookup(yNorm,
-            Shape[Curve[xsect->transect].refersTo].hradTbl, N_SHAPE_TBL);
+            Shape[index].hradTbl, N_SHAPE_TBL);
+      }
 
       case STREET_XSECT:
           return xsect->rFull * lookup(yNorm,
@@ -1438,8 +1476,14 @@ double tabular_getdSdA(TXsect* xsect, double a, double *table, int nItems)
     double dSdA;
 
     // --- find which segment of table contains alpha
-    i = (int)(alpha / delta);
-    if ( i >= nItems - 1 ) i = nItems - 2;
+    if ( alpha <= 0.0 ) i = 0;
+    else if ( alpha >= 1.0 ) i = nItems - 2;
+    else
+    {
+        i = (int)(alpha / delta);
+        if ( i < 0 ) i = 0;
+        else if ( i >= nItems - 1 ) i = nItems - 2;
+    }
 
     // --- compute slope from this interval of table
     dSdA = (table[i+1] - table[i]) / delta;
@@ -1484,8 +1528,11 @@ double lookup(double x, double *table, int nItems)
     int     i;
 
     // --- find which segment of table contains x
+    if ( x <= 0.0 ) return table[0];
+    if ( x >= 1.0 ) return table[nItems-1];
     delta = 1.0 / ((double)nItems-1);
     i = (int)(x / delta);
+    if ( i < 0 ) return table[0];
     if ( i >= nItems - 1 ) return table[nItems-1];
 
     // --- compute x at start and end of segment
@@ -2059,7 +2106,8 @@ double rect_round_getRofY(TXsect* xsect, double y)
 
     // --- find hyd. radius of circular section
     theta1 = 2.0*acos(1.0 - y/xsect->rBot);
-    return 0.5 * xsect->rBot * (1.0 - sin(theta1)) / theta1;
+    if ( theta1 == 0.0 ) return 0.0;
+    return 0.5 * xsect->rBot * (theta1 - sin(theta1)) / theta1;
 }
 
 double rect_round_getWofY(TXsect* xsect, double y)
@@ -2583,7 +2631,7 @@ double getThetaOfAlpha(double alpha)
     {
         d = - (ap - theta + sin(theta)) / (1.0 - cos(theta));
         // --- modification to improve convergence for large theta
-        if ( d > 1.0 ) d = SIGN( 1.0, d );
+        if ( fabs(d) > 1.0 ) d = SIGN( 1.0, d );
         theta = theta - d;
         if ( fabs(d) <= 0.0001 ) return theta;
     }

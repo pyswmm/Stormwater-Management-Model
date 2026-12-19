@@ -246,7 +246,7 @@ double culvert_getInflow(int j, double q0, double h)
 		//                                               y / culvert.yFull);
 
         Link[j].inletControl = TRUE;
-        Link[j].dqdh = culvert.dQdH;
+        Link[j].dqdh = culvert.dQdH * Conduit[k].barrels;
         return q;
     }
     else return q0;
@@ -277,6 +277,11 @@ double getUnsubmergedFlow(int code, double h, TCulvert* culvert)
     if ( Params[code][FORM] == 1.0)
     {
         q = getForm1Flow(h, culvert);
+        if ( q >= BIG )
+        {
+            culvert->dQdH = 0.0;
+            return BIG;
+        }
     }
     else q = culvert->ad * pow(arg, 1.0/culvert->mm);
     culvert->dQdH = q / h / culvert->mm;
@@ -347,12 +352,15 @@ double getForm1Flow(double h, TCulvert* culvert)
 //  See pages 195-196 of FHWA HEC-5 (2001) for details.
 //
 {
+    double yc;
+
     // --- save re-used terms in culvert structure
     culvert->hPlus = h / culvert->yFull + culvert->scf;
 
     // --- use Ridder's method to solve Equation Form 1 for critical depth
     //     between a range of 0.01h and h
-    findroot_Ridder(0.01*h, h, 0.001, form1Eqn, culvert);
+    yc = findroot_Ridder(0.01*h, h, 0.001, form1Eqn, culvert);
+    if ( yc < 0.0 ) return BIG;
 
     // --- return the flow value used in evaluating Equation Form 1
     return culvert->qc;
