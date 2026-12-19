@@ -205,6 +205,7 @@ void rdii_initUnitHyd(int j)
     int i;                             // individual UH index
     int m;                             // month index
 
+    UnitHyd[j].rainGage = -1;
     for ( m=0; m<12; m++)
     {
         for (i=0; i<3; i++)
@@ -567,10 +568,10 @@ int readRdiiFileHeader()
     int i, j;
 
     // --- extract time step and number of RDII nodes
-    fread(&RdiiStep, sizeof(INT4), 1, Frdii.file);
-    if ( RdiiStep <= 0 ) return ERR_RDII_FILE_FORMAT;
-    fread(&NumRdiiNodes, sizeof(INT4), 1, Frdii.file);
-    if ( NumRdiiNodes <= 0 ) return ERR_RDII_FILE_FORMAT;
+    if ( fread(&RdiiStep, sizeof(INT4), 1, Frdii.file) < 1 || RdiiStep <= 0 )
+        return ERR_RDII_FILE_FORMAT;
+    if ( fread(&NumRdiiNodes, sizeof(INT4), 1, Frdii.file) < 1 || NumRdiiNodes <= 0 )
+        return ERR_RDII_FILE_FORMAT;
 
     // --- allocate memory for RdiiNodeIndex & RdiiNodeFlow arrays
     RdiiNodeIndex = (int *) calloc(NumRdiiNodes, sizeof(int));
@@ -579,12 +580,13 @@ int readRdiiFileHeader()
     if ( !RdiiNodeFlow ) return ERR_MEMORY;
 
     // --- read indexes of RDII nodes
-    if ( feof(Frdii.file) ) return ERR_RDII_FILE_FORMAT;
-    fread(RdiiNodeIndex, sizeof(INT4), NumRdiiNodes, Frdii.file);
+    if ( fread(RdiiNodeIndex, sizeof(INT4), NumRdiiNodes, Frdii.file)
+         < (size_t)NumRdiiNodes ) return ERR_RDII_FILE_FORMAT;
     for ( i=0; i<NumRdiiNodes; i++ )
     {
         j = RdiiNodeIndex[i];
-        if ( Node[j].rdiiInflow == NULL ) return ERR_RDII_FILE_FORMAT;
+        if ( j < 0 || j >= Nobjects[NODE] || Node[j].rdiiInflow == NULL )
+            return ERR_RDII_FILE_FORMAT;
     }
     if ( feof(Frdii.file) ) return ERR_RDII_FILE_FORMAT;
     return 0;
@@ -1055,7 +1057,7 @@ void initGageData()
     for (i=0; i<Nobjects[UNITHYD]; i++)
     {
         g = UnitHyd[i].rainGage;
-        if ( g >= 0 )
+        if ( g >= 0 && g < Nobjects[GAGE] )
         {
             // --- if UH's gage uses same time series as a previous gage,
             //     then assign the latter gage to the UH
@@ -1184,7 +1186,9 @@ void getRainfall(DateTime currentDate)
     for (j = 0; j < Nobjects[UNITHYD]; j++)
     {
         // --- repeat until gage's date reaches or exceeds current date
+        if ( !UHGroup[j].isUsed ) continue;
         g = UnitHyd[j].rainGage;
+        if ( g < 0 || g >= Nobjects[GAGE] ) continue;
         rainInterval = UHGroup[j].rainInterval;
         while ( UHGroup[j].gageDate < currentDate )
         {
